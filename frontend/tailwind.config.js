@@ -1,0 +1,24 @@
+/** @type {import('tailwindcss').Config} */
+export default {
+  darkMode: 'class',
+  content: [
+    "./index.html",
+    "./src/**/*.{js,ts,jsx,tsx}",
+  ],
+  theme: {
+    extend: {
+      colors: {
+        brand: {
+          navy: '#0B192C',
+          blue: '#1E3E62',
+          light: '#F1F6F9',
+          accent: '#008DDA'
+        },
+        success: '#10B981',
+        warning: '#F59E0B',
+        danger: '#EF4444'
+      }
+    },
+  },
+  plugins: [],
+}

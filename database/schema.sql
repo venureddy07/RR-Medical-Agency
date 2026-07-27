@@ -1,0 +1,202 @@
+CREATE DATABASE IF NOT EXISTS rr_medical_agency;
+USE rr_medical_agency;
+
+-- USERS table
+CREATE TABLE IF NOT EXISTS users (
+  user_id INT AUTO_INCREMENT PRIMARY KEY,
+  business_id VARCHAR(50) UNIQUE NOT NULL,
+  email VARCHAR(100) UNIQUE NOT NULL,
+  password_hash VARCHAR(255) NOT NULL,
+  role ENUM('SUPER_ADMIN', 'ADMIN', 'INVENTORY_MANAGER', 'ORDER_MANAGER', 'DELIVERY_MANAGER', 'USER') NOT NULL,
+  account_status ENUM('PENDING', 'VERIFIED', 'ACTIVE', 'BLOCKED') DEFAULT 'PENDING',
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+
+-- CUSTOMERS table
+CREATE TABLE IF NOT EXISTS customers (
+  customer_id INT AUTO_INCREMENT PRIMARY KEY,
+  user_id INT UNIQUE NOT NULL,
+  business_name VARCHAR(100) NOT NULL,
+  contact_person VARCHAR(100) NOT NULL,
+  business_type ENUM('Medical Shop', 'Pharmacy', 'Hospital') NOT NULL,
+  drug_license_number VARCHAR(50) UNIQUE NOT NULL,
+  gst_number VARCHAR(50) UNIQUE NOT NULL,
+  phone VARCHAR(20) NOT NULL,
+  email VARCHAR(100) NOT NULL,
+  address TEXT NOT NULL,
+  city VARCHAR(50) NOT NULL,
+  state VARCHAR(50) NOT NULL,
+  pin_code VARCHAR(10) NOT NULL,
+  status ENUM('PENDING', 'VERIFIED', 'ACTIVE', 'BLOCKED') DEFAULT 'PENDING',
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+);
+
+-- MEDICINES table
+CREATE TABLE IF NOT EXISTS medicines (
+  medicine_id INT AUTO_INCREMENT PRIMARY KEY,
+  medicine_name VARCHAR(150) NOT NULL,
+  brand_name VARCHAR(100) NOT NULL,
+  manufacturer VARCHAR(100) NOT NULL,
+  category VARCHAR(100) NOT NULL,
+  composition TEXT NOT NULL,
+  strength VARCHAR(50) NOT NULL,
+  pack_type VARCHAR(50) NOT NULL,
+  hsn_code VARCHAR(20) NOT NULL,
+  gst_percentage DECIMAL(5, 2) NOT NULL DEFAULT 12.00,
+  purchase_price DECIMAL(10, 2) NOT NULL,
+  wholesale_price DECIMAL(10, 2) NOT NULL,
+  minimum_order_quantity INT NOT NULL DEFAULT 10,
+  minimum_stock_level INT NOT NULL DEFAULT 50,
+  total_stock INT NOT NULL DEFAULT 0,
+  status ENUM('AVAILABLE', 'LOW STOCK', 'OUT OF STOCK', 'INACTIVE') DEFAULT 'AVAILABLE',
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+
+-- BATCHES table
+CREATE TABLE IF NOT EXISTS batches (
+  batch_id INT AUTO_INCREMENT PRIMARY KEY,
+  medicine_id INT NOT NULL,
+  batch_number VARCHAR(50) NOT NULL,
+  quantity INT NOT NULL DEFAULT 0,
+  reserved_quantity INT NOT NULL DEFAULT 0,
+  manufacturing_date DATE NOT NULL,
+  expiry_date DATE NOT NULL,
+  purchase_date DATE NOT NULL,
+  purchase_price DECIMAL(10, 2) NOT NULL,
+  status ENUM('ACTIVE', 'EXPIRED', 'DEACTIVATED') DEFAULT 'ACTIVE',
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  FOREIGN KEY (medicine_id) REFERENCES medicines(medicine_id) ON DELETE CASCADE
+);
+
+-- ORDERS table
+CREATE TABLE IF NOT EXISTS orders (
+  order_id INT AUTO_INCREMENT PRIMARY KEY,
+  customer_id INT NOT NULL,
+  order_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  subtotal DECIMAL(10, 2) NOT NULL,
+  gst_amount DECIMAL(10, 2) NOT NULL,
+  total_amount DECIMAL(10, 2) NOT NULL,
+  priority INT DEFAULT 1, -- 3 = Critical Hospital, 2 = Priority Hospital, 1 = Normal Shop/Pharmacy
+  status ENUM('NEW', 'ACCEPTED', 'PROCESSING', 'PACKED', 'DISPATCHED', 'DELIVERED', 'REJECTED', 'CANCELLED') DEFAULT 'NEW',
+  admin_notes TEXT,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  FOREIGN KEY (customer_id) REFERENCES customers(customer_id) ON DELETE CASCADE
+);
+
+-- ORDER_ITEMS table
+CREATE TABLE IF NOT EXISTS order_items (
+  order_item_id INT AUTO_INCREMENT PRIMARY KEY,
+  order_id INT NOT NULL,
+  medicine_id INT NOT NULL,
+  quantity INT NOT NULL,
+  unit_price DECIMAL(10, 2) NOT NULL,
+  gst_percentage DECIMAL(5, 2) NOT NULL,
+  subtotal DECIMAL(10, 2) NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (order_id) REFERENCES orders(order_id) ON DELETE CASCADE,
+  FOREIGN KEY (medicine_id) REFERENCES medicines(medicine_id) ON DELETE CASCADE
+);
+
+-- BATCH_ALLOCATIONS table
+CREATE TABLE IF NOT EXISTS batch_allocations (
+  allocation_id INT AUTO_INCREMENT PRIMARY KEY,
+  order_item_id INT NOT NULL,
+  batch_id INT NOT NULL,
+  allocated_quantity INT NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (order_item_id) REFERENCES order_items(order_item_id) ON DELETE CASCADE,
+  FOREIGN KEY (batch_id) REFERENCES batches(batch_id) ON DELETE CASCADE
+);
+
+-- STOCK_MOVEMENTS table
+CREATE TABLE IF NOT EXISTS stock_movements (
+  movement_id INT AUTO_INCREMENT PRIMARY KEY,
+  medicine_id INT NOT NULL,
+  batch_id INT NOT NULL,
+  movement_type ENUM('STOCK_IN', 'ORDER_ALLOCATION', 'ORDER_CANCEL_RETURN', 'MANUAL_ADJUSTMENT', 'EXPIRED_STOCK') NOT NULL,
+  quantity INT NOT NULL,
+  previous_stock INT NOT NULL,
+  new_stock INT NOT NULL,
+  reference_order_id INT,
+  performed_by VARCHAR(100) NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (medicine_id) REFERENCES medicines(medicine_id) ON DELETE CASCADE,
+  FOREIGN KEY (batch_id) REFERENCES batches(batch_id) ON DELETE CASCADE,
+  FOREIGN KEY (reference_order_id) REFERENCES orders(order_id) ON DELETE SET NULL
+);
+
+-- ORDER_STATUS_HISTORY table
+CREATE TABLE IF NOT EXISTS order_status_history (
+  history_id INT AUTO_INCREMENT PRIMARY KEY,
+  order_id INT NOT NULL,
+  status ENUM('NEW', 'ACCEPTED', 'PROCESSING', 'PACKED', 'DISPATCHED', 'DELIVERED', 'REJECTED', 'CANCELLED') NOT NULL,
+  notes TEXT,
+  changed_by VARCHAR(100) NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (order_id) REFERENCES orders(order_id) ON DELETE CASCADE
+);
+
+-- NOTIFICATIONS table
+CREATE TABLE IF NOT EXISTS notifications (
+  notification_id INT AUTO_INCREMENT PRIMARY KEY,
+  user_id INT, -- Can be NULL for public/broadcast notifications or specific to admin user
+  title VARCHAR(150) NOT NULL,
+  message TEXT NOT NULL,
+  type ENUM('INFO', 'SUCCESS', 'WARNING', 'ERROR') DEFAULT 'INFO',
+  is_read BOOLEAN DEFAULT FALSE,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+);
+
+-- STAFF table
+CREATE TABLE IF NOT EXISTS staff (
+  staff_id INT AUTO_INCREMENT PRIMARY KEY,
+  user_id INT UNIQUE NOT NULL,
+  staff_name VARCHAR(100) NOT NULL,
+  phone VARCHAR(20) NOT NULL,
+  staff_role ENUM('SUPER_ADMIN', 'ADMIN', 'INVENTORY_MANAGER', 'ORDER_MANAGER', 'DELIVERY_MANAGER') NOT NULL,
+  status ENUM('ACTIVE', 'INACTIVE') DEFAULT 'ACTIVE',
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+);
+
+-- DELIVERIES table
+CREATE TABLE IF NOT EXISTS deliveries (
+  delivery_id INT AUTO_INCREMENT PRIMARY KEY,
+  order_id INT UNIQUE NOT NULL,
+  delivery_address TEXT NOT NULL,
+  city VARCHAR(50) NOT NULL,
+  assigned_staff_id INT,
+  delivery_status ENUM('PENDING', 'ASSIGNED', 'DISPATCHED', 'IN TRANSIT', 'DELIVERED') DEFAULT 'PENDING',
+  dispatch_date TIMESTAMP NULL,
+  delivery_date TIMESTAMP NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  FOREIGN KEY (order_id) REFERENCES orders(order_id) ON DELETE CASCADE,
+  FOREIGN KEY (assigned_staff_id) REFERENCES staff(staff_id) ON DELETE SET NULL
+);
+
+-- DELIVERY_NODES table
+CREATE TABLE IF NOT EXISTS delivery_nodes (
+  node_id INT AUTO_INCREMENT PRIMARY KEY,
+  node_name VARCHAR(100) UNIQUE NOT NULL,
+  node_type ENUM('WAREHOUSE', 'HOSPITAL', 'PHARMACY', 'MEDICAL_SHOP') NOT NULL,
+  address TEXT NOT NULL
+);
+
+-- DELIVERY_EDGES table
+CREATE TABLE IF NOT EXISTS delivery_edges (
+  edge_id INT AUTO_INCREMENT PRIMARY KEY,
+  source_node_id INT NOT NULL,
+  destination_node_id INT NOT NULL,
+  distance_km DECIMAL(10, 2) NOT NULL,
+  FOREIGN KEY (source_node_id) REFERENCES delivery_nodes(node_id) ON DELETE CASCADE,
+  FOREIGN KEY (destination_node_id) REFERENCES delivery_nodes(node_id) ON DELETE CASCADE,
+  UNIQUE(source_node_id, destination_node_id)
+);

@@ -1,0 +1,641 @@
+import db from '../config/database.js';
+import fefoService from '../services/fefoService.js';
+import orderQueueService from '../services/orderQueueService.js';
+import priorityOrderService from '../services/priorityOrderService.js';
+import notificationService from '../services/notificationService.js';
+import orderCalculationService from '../services/orderCalculationService.js';
+import activityLogService from '../services/activityLogService.js';
+
+export const placeOrder = async (req, res, next) => {
+  const connection = await db.getConnection();
+  try {
+    await connection.beginTransaction();
+
+    const { items, notes } = req.body; // items: [{ medicine_id, quantity }]
+    const customerId = req.user.customer_id;
+
+    if (!items || items.length === 0) {
+      await connection.rollback();
+      return res.status(400).json({ message: 'Cart is empty. Cannot place order.' });
+    }    // Fetch customer details to check business type and verified status
+    const [custRows] = await connection.query(
+      'SELECT business_type, status, business_name, customer_type, default_discount_percentage, discount_enabled FROM customers WHERE customer_id = ?',
+      [customerId]
+    );
+    if (custRows.length === 0) {
+      await connection.rollback();
+      return res.status(404).json({ message: 'Customer account not found.' });
+    }
+
+    const customer = custRows[0];
+    if (customer.status !== 'ACTIVE') {
+      await connection.rollback();
+      return res.status(403).json({ message: 'Your business account is not active. Cannot place orders.' });
+    }
+
+    // Set order priority based on operational business rules
+    // 3 = Critical Hospital, 2 = Priority Hospital, 1 = Normal Shop/Pharmacy
+    let priority = 1;
+    if (customer.business_type === 'Hospital') {
+      priority = 2; // Default hospital priority, admin can flag as 3 (Critical)
+    }
+
+    let subtotal = 0;
+    let gstAmount = 0;
+    const validatedItems = [];
+
+    // Validate MOQ and stock limits for each item before placing
+    for (const item of items) {
+      const [medRows] = await connection.query(
+        'SELECT * FROM medicines WHERE medicine_id = ? AND status != "INACTIVE" FOR UPDATE',
+        [item.medicine_id]
+      );
+
+      if (medRows.length === 0) {
+        await connection.rollback();
+        return res.status(404).json({ message: `Medicine ID ${item.medicine_id} not found or deactivated.` });
+      }
+
+      const medicine = medRows[0];
+
+      if (!Number.isInteger(item.quantity) || item.quantity < 1) {
+        await connection.rollback();
+        return res.status(400).json({ 
+          message: `Quantity for medicine ID ${item.medicine_id} must be a valid positive integer.` 
+        });
+      }
+
+      // Check current overall stock level
+      if (medicine.total_stock < item.quantity) {
+        await connection.rollback();
+        return res.status(400).json({ 
+          message: "Requested quantity exceeds available stock."
+        });
+      }
+
+      validatedItems.push({
+        medicine_id: medicine.medicine_id,
+        quantity: item.quantity,
+        wholesale_price: medicine.wholesale_price,
+        gst_percentage: medicine.gst_percentage
+      });
+    }
+
+    // Determine default customer discount
+    let discountPercentage = 0;
+    let discountType = 'NONE';
+    if (customer.discount_enabled === 'YES') {
+      discountPercentage = parseFloat(customer.default_discount_percentage) || 0;
+      if (discountPercentage > 0) {
+        discountType = 'CUSTOMER_DEFAULT';
+      }
+    }
+
+    const calculated = orderCalculationService.calculateOrder(validatedItems, discountPercentage);
+
+    // Insert order metadata
+    const [orderResult] = await connection.query(
+      `INSERT INTO orders (customer_id, subtotal, gst_amount, total_amount, priority, status, admin_notes, discount_percentage, discount_amount, discount_type) 
+       VALUES (?, ?, ?, ?, ?, 'NEW', ?, ?, ?, ?)`,
+      [customerId, calculated.subtotal, calculated.gst_amount, calculated.total_amount, priority, notes || '', calculated.discount_percentage, calculated.discount_amount, discountType]
+    );
+
+    const orderId = orderResult.insertId;
+
+    // Insert order items
+    for (const item of calculated.items) {
+      await connection.query(
+        `INSERT INTO order_items (order_id, medicine_id, quantity, unit_price, gst_percentage, subtotal) 
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [orderId, item.medicine_id, item.quantity, item.wholesale_price, item.gst_percentage, item.subtotal]
+      );
+    }
+
+    // Insert order timeline history
+    await connection.query(
+      `INSERT INTO order_status_history (order_id, status, notes, changed_by) 
+       VALUES (?, 'NEW', 'Wholesale order placed successfully', ?)`,
+      [orderId, customer.business_name]
+    );
+
+    // Notify admins
+    await notificationService.createNotification(
+      null, 
+      'New Order Placed', 
+      `${customer.business_name} has placed wholesale Order #${orderId} for ₹${calculated.total_amount.toFixed(2)}.`, 
+      'INFO'
+    );
+
+    await activityLogService.log(
+      req,
+      'Orders',
+      'Create',
+      orderId,
+      `Wholesale order placed for total ₹${calculated.total_amount.toFixed(2)}`
+    );
+
+    await connection.commit();
+
+    res.status(201).json({
+      message: 'Wholesale order placed successfully.',
+      orderId,
+      totalAmount: calculated.total_amount
+    });
+  } catch (error) {
+    await connection.rollback();
+    next(error);
+  } finally {
+    connection.release();
+  }
+};
+
+export const getOrderQueues = async (req, res, next) => {
+  try {
+    const { type } = req.query; // 'fifo' or 'priority'
+    
+    if (type === 'fifo') {
+      const result = await orderQueueService.getNormalOrderQueue();
+      return res.json(result);
+    } else {
+      // Default to Priority queue
+      const result = await priorityOrderService.getPriorityOrderQueue();
+      return res.json(result);
+    }
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getOrderById = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+
+    // Fetch order details
+    const [orders] = await db.query(
+      `SELECT o.*, c.business_name, c.business_type, c.contact_person, c.phone, c.email, c.address, c.city, c.state, c.pin_code,
+              c.customer_type, c.default_discount_percentage, c.discount_enabled,
+              u.email as discount_applied_by_email
+       FROM orders o
+       JOIN customers c ON o.customer_id = c.customer_id
+       LEFT JOIN users u ON o.discount_applied_by = u.user_id
+       WHERE o.order_id = ?`,
+      [id]
+    );
+
+    if (orders.length === 0) {
+      return res.status(404).json({ message: 'Order not found.' });
+    }
+
+    // Check ownership if user is customer
+    if (req.user.role === 'USER' && orders[0].customer_id !== req.user.customer_id) {
+      return res.status(403).json({ message: 'Forbidden: Access denied to this order.' });
+    }
+
+    // Fetch order items with medicine details
+    const [items] = await db.query(
+      `SELECT oi.*, m.medicine_name, m.brand_name, m.manufacturer, m.pack_type, m.total_stock
+       FROM order_items oi
+       JOIN medicines m ON oi.medicine_id = m.medicine_id
+       WHERE oi.order_id = ?`,
+      [id]
+    );
+
+    // Fetch batch allocations if order is accepted/processing/delivered
+    const [allocations] = await db.query(
+      `SELECT ba.*, b.batch_number, b.expiry_date, oi.medicine_id
+       FROM batch_allocations ba
+       JOIN order_items oi ON ba.order_item_id = oi.order_item_id
+       JOIN batches b ON ba.batch_id = b.batch_id
+       WHERE oi.order_id = ?`,
+      [id]
+    );
+
+    // Fetch status history timeline
+    const [timeline] = await db.query(
+      'SELECT * FROM order_status_history WHERE order_id = ? ORDER BY created_at ASC',
+      [id]
+    );
+
+    res.json({
+      order: orders[0],
+      items,
+      allocations,
+      timeline
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getMyOrders = async (req, res, next) => {
+  try {
+    const customerId = req.user.customer_id;
+    const [rows] = await db.query(
+      'SELECT * FROM orders WHERE customer_id = ? ORDER BY order_date DESC',
+      [customerId]
+    );
+    res.json(rows);
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const acceptOrder = async (req, res, next) => {
+  const connection = await db.getConnection();
+  try {
+    await connection.beginTransaction();
+
+    const { id } = req.params;
+    const { priority, discountPercentage } = req.body;
+
+    // Fetch order details
+    const [orders] = await connection.query(
+      'SELECT * FROM orders WHERE order_id = ? AND status = "NEW" FOR UPDATE',
+      [id]
+    );
+
+    if (orders.length === 0) {
+      await connection.rollback();
+      return res.status(404).json({ message: 'Order not found or is not in NEW status.' });
+    }
+
+    const order = orders[0];
+
+    // If admin set priority level, update it
+    if (priority) {
+      await connection.query('UPDATE orders SET priority = ? WHERE order_id = ?', [priority, id]);
+    }
+
+    // Fetch order items with prices and tax details
+    const [items] = await connection.query(
+      'SELECT order_item_id, medicine_id, quantity, unit_price as wholesale_price, gst_percentage FROM order_items WHERE order_id = ?',
+      [id]
+    );
+
+    const performUser = req.user.email || 'ADMIN';
+
+    // Apply FEFO stock allocation for each medicine ordered
+    for (const item of items) {
+      await fefoService.allocateStock(
+        connection,
+        id,
+        item.order_item_id,
+        item.medicine_id,
+        item.quantity,
+        performUser
+      );
+    }
+
+    // Validate and calculate discount/total on the backend
+    let discountPct = parseFloat(discountPercentage || 0);
+    if (isNaN(discountPct) || discountPct < 0 || discountPct > 100) {
+      await connection.rollback();
+      return res.status(400).json({ message: 'Discount percentage must be a valid number between 0% and 100%.' });
+    }
+
+    const calculated = orderCalculationService.calculateOrder(items, discountPct);
+    const approvedBy = req.user.staff_name || req.user.email || 'ADMIN';
+    const approvedRole = req.user.role;
+
+    // Update order status to ACCEPTED, write discount and approval fields
+    await connection.query(
+      `UPDATE orders 
+       SET status = "ACCEPTED",
+           discount_percentage = ?,
+           discount_amount = ?,
+           total_amount = ?,
+           discount_type = ?,
+           discount_applied_by = ?,
+           approved_by = ?,
+           approved_role = ?,
+           approved_at = CURRENT_TIMESTAMP
+       WHERE order_id = ?`,
+      [
+        calculated.discount_percentage,
+        calculated.discount_amount,
+        calculated.total_amount,
+        discountPct > 0 ? 'ADMIN_MANUAL' : 'NONE',
+        req.user.user_id,
+        approvedBy,
+        approvedRole,
+        id
+      ]
+    );
+
+    // Write timeline record
+    await connection.query(
+      `INSERT INTO order_status_history (order_id, status, notes, changed_by) 
+       VALUES (?, 'ACCEPTED', 'Order accepted and stock allocated via FEFO.', ?)`,
+      [id, performUser]
+    );
+
+    // Notify customer
+    const [custRows] = await connection.query('SELECT user_id FROM customers WHERE customer_id = ?', [order.customer_id]);
+    if (custRows.length > 0) {
+      let notifMessage = "Your order has been approved.";
+      if (discountPct > 0) {
+        notifMessage = `Congratulations! Your order has been approved with a ${discountPct}% discount.`;
+      }
+
+      await notificationService.createNotification(
+        custRows[0].user_id,
+        'Order Approved',
+        notifMessage,
+        'SUCCESS'
+      );
+    }
+
+    await activityLogService.log(
+      req,
+      'Orders',
+      'Approve Order',
+      id,
+      'Order approved and stock allocated using FEFO'
+    );
+
+    if (discountPct > 0) {
+      await activityLogService.log(
+        req,
+        'Discount',
+        'Apply Discount',
+        id,
+        `Applied ${discountPct}% B2B discount to Order #${id} on approval`
+      );
+    }
+
+    await connection.commit();
+    res.json({ message: 'Order approved successfully. Stock allocated using FEFO.' });
+  } catch (error) {
+    await connection.rollback();
+    next(error);
+  } finally {
+    connection.release();
+  }
+};
+
+export const updateOrderStatus = async (req, res, next) => {
+  const connection = await db.getConnection();
+  try {
+    await connection.beginTransaction();
+
+    const { id } = req.params;
+    const { status, notes } = req.body;
+
+    const performUser = req.user.email || 'STAFF';
+
+    // Fetch order details
+    const [orders] = await connection.query(
+      'SELECT status, customer_id FROM orders WHERE order_id = ? FOR UPDATE',
+      [id]
+    );
+
+    if (orders.length === 0) {
+      await connection.rollback();
+      return res.status(404).json({ message: 'Order not found.' });
+    }
+
+    const currentStatus = orders[0].status;
+
+    // Validate status workflow
+    const validFlow = {
+      'NEW': ['ACCEPTED', 'REJECTED', 'CANCELLED'],
+      'ACCEPTED': ['PROCESSING', 'CANCELLED'],
+      'PROCESSING': ['PACKED', 'CANCELLED'],
+      'PACKED': ['DISPATCHED'],
+      'DISPATCHED': ['DELIVERED'],
+      'DELIVERED': [],
+      'REJECTED': [],
+      'CANCELLED': []
+    };
+
+    if (!validFlow[currentStatus].includes(status)) {
+      await connection.rollback();
+      return res.status(400).json({ 
+        message: `Invalid state transition from ${currentStatus} to ${status}.` 
+      });
+    }
+
+    // Update status
+    await connection.query(
+      'UPDATE orders SET status = ? WHERE order_id = ?',
+      [status, id]
+    );
+
+    // Log timeline history
+    await connection.query(
+      `INSERT INTO order_status_history (order_id, status, notes, changed_by) 
+       VALUES (?, ?, ?, ?)`,
+      [id, status, notes || `Order updated to ${status}.`, performUser]
+    );
+
+    // If order reaches PACKED, automatically prepare delivery entry in delivery management
+    if (status === 'PACKED') {
+      const [custRows] = await connection.query(
+        'SELECT business_name, address, city FROM customers WHERE customer_id = ?',
+        [orders[0].customer_id]
+      );
+      if (custRows.length > 0) {
+        const cust = custRows[0];
+        // Insert into deliveries
+        await connection.query(
+          `INSERT INTO deliveries (order_id, delivery_address, city, delivery_status) 
+           VALUES (?, ?, ?, 'PENDING')`,
+          [id, cust.address, cust.city]
+        );
+      }
+    }
+
+    // Update dispatch/delivery dates in deliveries table
+    if (status === 'DISPATCHED') {
+      await connection.query(
+        'UPDATE deliveries SET delivery_status = "DISPATCHED", dispatch_date = CURRENT_TIMESTAMP WHERE order_id = ?',
+        [id]
+      );
+    }
+
+    if (status === 'DELIVERED') {
+      await connection.query(
+        'UPDATE deliveries SET delivery_status = "DELIVERED", delivery_date = CURRENT_TIMESTAMP WHERE order_id = ?',
+        [id]
+      );
+    }
+
+    // Notify customer
+    const [custRows] = await connection.query('SELECT user_id FROM customers WHERE customer_id = ?', [orders[0].customer_id]);
+    if (custRows.length > 0) {
+      await notificationService.createNotification(
+        custRows[0].user_id,
+        `Order ${status}`,
+        `Your wholesale Order #${id} is now ${status.toLowerCase()}. ${notes || ''}`,
+        status === 'CANCELLED' || status === 'REJECTED' ? 'ERROR' : 'SUCCESS'
+      );
+    }
+
+    let logAction = 'Update';
+    if (status === 'REJECTED') logAction = 'Reject';
+    else if (status === 'DISPATCHED') logAction = 'Dispatch Order';
+    else if (status === 'DELIVERED') logAction = 'Deliver Order';
+
+    await activityLogService.log(
+      req,
+      'Orders',
+      logAction,
+      id,
+      `Order status updated to ${status}. Notes: ${notes || 'None'}`
+    );
+
+    await connection.commit();
+    res.json({ message: `Order status updated to ${status} successfully.` });
+  } catch (error) {
+    await connection.rollback();
+    next(error);
+  } finally {
+    connection.release();
+  }
+};
+
+export const reorderValidate = async (req, res, next) => {
+  try {
+    const { orderId } = req.body;
+    
+    // Fetch items of the target order
+    const [items] = await db.query(
+      `SELECT oi.medicine_id, oi.quantity, m.medicine_name, m.wholesale_price, 
+              m.minimum_order_quantity, m.total_stock, m.status, m.pack_type
+       FROM order_items oi
+       JOIN medicines m ON oi.medicine_id = m.medicine_id
+       WHERE oi.order_id = ?`,
+      [orderId]
+    );
+
+    const result = {
+      warnings: [],
+      validItems: [],
+      priceChanged: false
+    };
+
+    for (let item of items) {
+      // 1. Check availability
+      if (item.status === 'INACTIVE' || item.status === 'OUT OF STOCK' || item.total_stock === 0) {
+        result.warnings.push(`Medicine '${item.medicine_name}' is currently unavailable and was excluded.`);
+        continue;
+      }
+
+      const validatedQty = Math.max(item.quantity, item.minimum_order_quantity);
+      if (validatedQty !== item.quantity) {
+        result.warnings.push(`Quantity for '${item.medicine_name}' was adjusted to meet the new minimum order quantity (${item.minimum_order_quantity}).`);
+      }
+
+      result.validItems.push({
+        medicine_id: item.medicine_id,
+        medicine_name: item.medicine_name,
+        wholesale_price: item.wholesale_price,
+        pack_type: item.pack_type,
+        quantity: validatedQty
+      });
+    }
+
+    res.json(result);
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const applyDiscount = async (req, res, next) => {
+  const connection = await db.getConnection();
+  try {
+    await connection.beginTransaction();
+
+    const { id } = req.params;
+    const { discountPercentage, discountType } = req.body;
+
+    const discountPct = parseFloat(discountPercentage) || 0;
+    if (discountPct < 0 || discountPct > 100) {
+      await connection.rollback();
+      return res.status(400).json({ message: 'Discount percentage must be between 0 and 100.' });
+    }
+
+    if (!['NONE', 'CUSTOMER_DEFAULT', 'ADMIN_MANUAL'].includes(discountType)) {
+      await connection.rollback();
+      return res.status(400).json({ message: 'Invalid discount type.' });
+    }
+
+    // 1. Fetch order details to check status
+    const [orderRows] = await connection.query(
+      'SELECT status, customer_id FROM orders WHERE order_id = ? FOR UPDATE',
+      [id]
+    );
+
+    if (orderRows.length === 0) {
+      await connection.rollback();
+      return res.status(404).json({ message: 'Order not found.' });
+    }
+
+    const order = orderRows[0];
+    if (order.status !== 'NEW') {
+      await connection.rollback();
+      return res.status(400).json({ message: 'Discounts can only be modified before the order is accepted.' });
+    }
+
+    // 2. Fetch order items with medicine details for recalculation
+    const [items] = await connection.query(
+      `SELECT oi.quantity, oi.unit_price as wholesale_price, m.gst_percentage 
+       FROM order_items oi
+       JOIN medicines m ON oi.medicine_id = m.medicine_id
+       WHERE oi.order_id = ?`,
+      [id]
+    );
+
+    if (items.length === 0) {
+      await connection.rollback();
+      return res.status(400).json({ message: 'Order does not have any items.' });
+    }
+
+    // 3. Recalculate totals
+    const calculated = orderCalculationService.calculateOrder(items, discountPct);
+
+    // 4. Update order record
+    const discountAppliedBy = req.user.user_id;
+    await connection.query(
+      `UPDATE orders 
+       SET subtotal = ?, gst_amount = ?, total_amount = ?, discount_percentage = ?, discount_amount = ?, discount_type = ?, discount_applied_by = ?
+       WHERE order_id = ?`,
+      [calculated.subtotal, calculated.gst_amount, calculated.total_amount, calculated.discount_percentage, calculated.discount_amount, discountType, discountAppliedBy, id]
+    );
+
+    // 5. Insert timeline entry
+    const changedBy = req.user.email || 'Admin';
+    await connection.query(
+      `INSERT INTO order_status_history (order_id, status, notes, changed_by) 
+       VALUES (?, 'NEW', ?, ?)`,
+      [id, `Discount updated to ${calculated.discount_percentage}% (${discountType})`, changedBy]
+    );
+
+    await activityLogService.log(
+      req,
+      'Discount',
+      'Apply Discount',
+      id,
+      `Applied manual ${calculated.discount_percentage}% discount to Order #${id}`
+    );
+
+    await connection.commit();
+
+    res.json({
+      message: 'Discount applied and order recalculated successfully.',
+      totals: {
+        subtotal: calculated.subtotal,
+        discount_percentage: calculated.discount_percentage,
+        discount_amount: calculated.discount_amount,
+        gst_amount: calculated.gst_amount,
+        total_amount: calculated.total_amount
+      }
+    });
+  } catch (error) {
+    await connection.rollback();
+    next(error);
+  } finally {
+    connection.release();
+  }
+};
+
