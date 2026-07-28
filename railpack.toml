@@ -1,0 +1,6 @@
+[build]
+cmd = "cd frontend && npm install && npm run build"
+
+[start]
+cmd = "cd frontend && npx serve -s dist -l $PORT"
+
