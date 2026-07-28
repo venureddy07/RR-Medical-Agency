@@ -55,9 +55,19 @@ export const AuthProvider = ({ children }) => {
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout, updateUserProfile, isAuthenticated: !!user }}>
-      {children}
-    </AuthContext.Provider>
-  );
+   return (
+  <AuthContext.Provider
+    value={{
+      user,
+      loading,
+      login,
+      logout,
+      updateUserProfile,
+      isAuthenticated: !!localStorage.getItem('rrmedical_token')
+    }}
+  >
+    {children}
+  </AuthContext.Provider>
+);
 };
 export default AuthContext;
