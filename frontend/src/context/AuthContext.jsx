@@ -15,14 +15,14 @@ export const AuthProvider = ({ children }) => {
       if (token && savedUser) {
         setUser(JSON.parse(savedUser));
         // Verify token with a fresh profile request in background
-        try {
-          const data = await authService.getMe();
-          localStorage.setItem('rrmedical_user', JSON.stringify(data.user));
-          setUser(data.user);
-        } catch (error) {
-          console.error("Token verification failed, logging out", error);
-          logout();
-        }
+       try {
+  const data = await authService.getMe();
+  localStorage.setItem('rrmedical_user', JSON.stringify(data.user));
+  setUser(data.user);
+} catch (error) {
+  console.error("Token verification failed:", error);
+  // logout(); // Temporarily disabled for debugging
+}
       }
       setLoading(false);
     };
