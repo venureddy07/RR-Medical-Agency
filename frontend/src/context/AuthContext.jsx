@@ -54,7 +54,7 @@ export const AuthProvider = ({ children }) => {
     setUser(updatedUser);
   };
 
-  return (
+  
    return (
   <AuthContext.Provider
     value={{
