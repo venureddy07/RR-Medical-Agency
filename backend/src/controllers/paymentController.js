@@ -8,7 +8,7 @@ const updateOverdueInvoices = async (connection) => {
   await conn.query(
     `UPDATE invoices 
      SET status = 'Overdue' 
-     WHERE status IN ('Unpaid', 'Partially Paid') 
+     WHERE status IN ('Pending', 'Partially Paid', 'Rejected') 
        AND due_date < CURRENT_TIMESTAMP`
   );
 };
@@ -38,7 +38,7 @@ export const getInvoices = async (req, res, next) => {
     // Status filter
     if (req.query.status) {
       if (req.query.status === 'Outstanding') {
-        conditions.push("i.status IN ('Unpaid', 'Partially Paid', 'Overdue')");
+        conditions.push("i.status IN ('Pending', 'Partially Paid', 'Overdue', 'Rejected')");
       } else {
         conditions.push('i.status = ?');
         params.push(req.query.status);
@@ -171,7 +171,7 @@ const processPaymentInternal = async (connection, invoiceId, amount, paymentMeth
   
   let newStatus = 'Paid';
   if (newPaidAmount === 0) {
-    newStatus = 'Unpaid';
+    newStatus = 'Pending';
   } else if (newPaidAmount < parseFloat(invoice.total_amount)) {
     newStatus = 'Partially Paid';
   } else if (newPaidAmount > parseFloat(invoice.total_amount)) {
@@ -396,7 +396,7 @@ export const getCustomerLedger = async (req, res, next) => {
       `SELECT c.credit_limit, c.business_name,
               COALESCE(SUM(i.balance_amount), 0) as outstanding_balance
        FROM customers c
-       LEFT JOIN invoices i ON c.customer_id = i.customer_id AND i.status IN ('Unpaid', 'Partially Paid', 'Overdue')
+       LEFT JOIN invoices i ON c.customer_id = i.customer_id AND i.status IN ('Pending', 'Partially Paid', 'Overdue', 'Rejected')
        WHERE c.customer_id = ?
        GROUP BY c.customer_id`,
       [customerId]
@@ -417,7 +417,7 @@ export const getPaymentReports = async (req, res, next) => {
 
     // 1. Collections stats
     const [collectionsSum] = await db.query('SELECT COALESCE(SUM(amount), 0) as total FROM payments');
-    const [outstandingSum] = await db.query("SELECT COALESCE(SUM(balance_amount), 0) as total FROM invoices WHERE status IN ('Unpaid', 'Partially Paid', 'Overdue')");
+    const [outstandingSum] = await db.query("SELECT COALESCE(SUM(balance_amount), 0) as total FROM invoices WHERE status IN ('Pending', 'Partially Paid', 'Overdue', 'Rejected')");
     const [partiallyPaidCount] = await db.query("SELECT COUNT(*) as count FROM invoices WHERE status = 'Partially Paid'");
     const [overdueSum] = await db.query("SELECT COALESCE(SUM(balance_amount), 0) as total, COUNT(*) as count FROM invoices WHERE status = 'Overdue'");
     const [todayCollections] = await db.query("SELECT COALESCE(SUM(amount), 0) as total FROM payments WHERE DATE(payment_date) = CURDATE()");
@@ -455,7 +455,7 @@ export const getPaymentReports = async (req, res, next) => {
              COALESCE(SUM(i.balance_amount), 0) as outstanding_balance,
              MAX(p.payment_date) as last_payment_date
       FROM customers c
-      JOIN invoices i ON c.customer_id = i.customer_id AND i.status IN ('Unpaid', 'Partially Paid', 'Overdue')
+      JOIN invoices i ON c.customer_id = i.customer_id AND i.status IN ('Pending', 'Partially Paid', 'Overdue', 'Rejected')
       LEFT JOIN payments p ON c.customer_id = p.customer_id
       GROUP BY c.customer_id
       ORDER BY outstanding_balance DESC
@@ -481,7 +481,7 @@ export const getPaymentReports = async (req, res, next) => {
         SUM(CASE WHEN DATEDIFF(CURRENT_TIMESTAMP, due_date) BETWEEN 61 AND 90 THEN balance_amount ELSE 0 END) as aging_61_90,
         SUM(CASE WHEN DATEDIFF(CURRENT_TIMESTAMP, due_date) > 90 THEN balance_amount ELSE 0 END) as aging_90_plus
       FROM invoices
-      WHERE status IN ('Unpaid', 'Partially Paid', 'Overdue')
+      WHERE status IN ('Pending', 'Partially Paid', 'Overdue', 'Rejected')
     `);
 
     res.json({
@@ -494,5 +494,312 @@ export const getPaymentReports = async (req, res, next) => {
     });
   } catch (error) {
     next(error);
+  }
+};
+
+export const submitPortalPayment = async (req, res, next) => {
+  const connection = await db.getConnection();
+  try {
+    await connection.beginTransaction();
+
+    const { invoiceId, amount, paymentMethod, transactionReference, notes } = req.body;
+    const customerId = req.user.customer_id;
+    const attachmentPath = req.file ? `/uploads/payments/${req.file.filename}` : null;
+
+    // Validate ownership of invoice
+    const [invRows] = await connection.query('SELECT * FROM invoices WHERE invoice_id = ?', [invoiceId]);
+    if (invRows.length === 0) {
+      await connection.rollback();
+      return res.status(404).json({ message: 'Invoice not found.' });
+    }
+    const invoice = invRows[0];
+    if (invoice.customer_id !== customerId) {
+      await connection.rollback();
+      return res.status(403).json({ message: 'Forbidden: Access denied.' });
+    }
+
+    // Insert payment record as Verification Pending
+    await connection.query(
+      `INSERT INTO payments (invoice_id, customer_id, amount, payment_method, transaction_reference, notes, status, attachment_path)
+       VALUES (?, ?, ?, ?, ?, ?, 'Verification Pending', ?)`,
+      [invoiceId, customerId, amount, paymentMethod, transactionReference, notes, attachmentPath]
+    );
+
+    // Update invoice status to 'Verification Pending'
+    await connection.query(
+      "UPDATE invoices SET status = 'Verification Pending' WHERE invoice_id = ?",
+      [invoiceId]
+    );
+
+    // Send notifications to Accounts Managers & Admin team
+    const [custRows] = await connection.query('SELECT business_name FROM customers WHERE customer_id = ?', [customerId]);
+    const businessName = custRows[0]?.business_name || 'B2B Client';
+
+    await notificationService.createNotification(
+      null,
+      'Payment Verification Pending',
+      `Client ${businessName} has uploaded proof for payment of ${amount} targeting Invoice ${invoice.invoice_number}.`,
+      'WARNING'
+    );
+
+    await connection.commit();
+    res.json({ message: 'Payment receipt submitted successfully and is now pending verification.' });
+  } catch (error) {
+    await connection.rollback();
+    next(error);
+  } finally {
+    connection.release();
+  }
+};
+
+export const verifyPayment = async (req, res, next) => {
+  const connection = await db.getConnection();
+  try {
+    await connection.beginTransaction();
+
+    const { paymentId } = req.params;
+    const { action, notes, approvedAmount } = req.body; // 'Approve' or 'Reject'
+
+    // Fetch payment record
+    const [payRows] = await connection.query('SELECT * FROM payments WHERE payment_id = ? FOR UPDATE', [paymentId]);
+    if (payRows.length === 0) {
+      await connection.rollback();
+      return res.status(404).json({ message: 'Payment record not found.' });
+    }
+    const payment = payRows[0];
+    if (payment.status !== 'Verification Pending') {
+      await connection.rollback();
+      return res.status(400).json({ message: 'Payment has already been verified.' });
+    }
+
+    // Fetch corresponding invoice
+    const [invRows] = await connection.query('SELECT * FROM invoices WHERE invoice_id = ? FOR UPDATE', [payment.invoice_id]);
+    if (invRows.length === 0) {
+      await connection.rollback();
+      return res.status(404).json({ message: 'Invoice not found.' });
+    }
+    const invoice = invRows[0];
+
+    // Fetch customer details
+    const [custRows] = await connection.query('SELECT user_id, business_name FROM customers WHERE customer_id = ?', [payment.customer_id]);
+    const customer = custRows[0];
+
+    if (action === 'Approve') {
+      const payAmt = approvedAmount ? parseFloat(approvedAmount) : parseFloat(payment.amount);
+      
+      // Update payment record with verified amount
+      await connection.query(
+        "UPDATE payments SET amount = ? WHERE payment_id = ?",
+        [payAmt, paymentId]
+      );
+
+      const newPaidAmount = parseFloat(invoice.paid_amount) + payAmt;
+      let newBalanceAmount = parseFloat(invoice.total_amount) - newPaidAmount;
+      if (newBalanceAmount < 0) newBalanceAmount = 0.00;
+
+      let newStatus = 'Paid';
+      if (newPaidAmount === 0) {
+        newStatus = 'Pending';
+      } else if (newPaidAmount < parseFloat(invoice.total_amount)) {
+        newStatus = 'Partially Paid';
+      } else if (newPaidAmount > parseFloat(invoice.total_amount)) {
+        newStatus = 'Advance Paid';
+      }
+
+      // Update invoice
+      await connection.query(
+        'UPDATE invoices SET paid_amount = ?, balance_amount = ?, status = ? WHERE invoice_id = ?',
+        [newPaidAmount, newBalanceAmount, newStatus, payment.invoice_id]
+      );
+
+      // Update payment record status and audit
+      await connection.query(
+        "UPDATE payments SET status = 'Approved', notes = ?, verified_by_name = ? WHERE payment_id = ?",
+        [notes || payment.notes, req.user.staff_name || 'Accounts Specialist', paymentId]
+      );
+
+      // Fetch running ledger balance
+      const [ledgerRows] = await connection.query(
+        "SELECT balance FROM customer_ledger WHERE customer_id = ? ORDER BY date DESC, ledger_id DESC LIMIT 1",
+        [payment.customer_id]
+      );
+      let runningBalance = ledgerRows.length > 0 ? parseFloat(ledgerRows[0].balance) : 0.00;
+      runningBalance -= payAmt;
+
+      // Log credit ledger entry
+      await connection.query(
+        `INSERT INTO customer_ledger (customer_id, description, debit, credit, balance)
+         VALUES (?, ?, 0.00, ?, ?)`,
+        [payment.customer_id, `Payment received for Invoice ${invoice.invoice_number}`, payAmt, runningBalance]
+      );
+
+      // Notify customer
+      if (customer) {
+        await notificationService.createNotification(
+          customer.user_id,
+          'Payment Approved',
+          `Your payment of ₹${payAmt.toFixed(2)} for Invoice ${invoice.invoice_number} has been approved. Status: ${newStatus}.`,
+          'SUCCESS'
+        );
+      }
+
+      // Log action activity
+      await activityLogService.log(
+        req,
+        'Accounts',
+        'Update',
+        payment.invoice_id,
+        `Approved payment of ₹${payAmt.toFixed(2)} for Invoice ${invoice.invoice_number}`
+      );
+
+    } else if (action === 'Reject') {
+      const isOverdue = new Date() > new Date(invoice.due_date);
+      const resetStatus = isOverdue ? 'Overdue' : 'Pending';
+
+      await connection.query(
+        'UPDATE invoices SET status = ? WHERE invoice_id = ?',
+        [resetStatus, payment.invoice_id]
+      );
+
+      // Update payment status to Rejected
+      await connection.query(
+        "UPDATE payments SET status = 'Rejected', rejection_reason = ?, verified_by_name = ? WHERE payment_id = ?",
+        [notes || 'Payment proof verification failed.', req.user.staff_name || 'Accounts Specialist', paymentId]
+      );
+
+      // Notify customer
+      const verifiedBy = req.user.staff_name || 'Accounts Specialist';
+      const dateStr = new Date().toLocaleDateString() + ' ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const reason = notes || 'Verification failed.';
+      if (customer) {
+        await notificationService.createNotification(
+          customer.user_id,
+          'Payment Rejected',
+          `Your payment submission for Invoice ${invoice.invoice_number} was rejected by ${verifiedBy} on ${dateStr}. Reason: ${reason}`,
+          'DANGER'
+        );
+      }
+
+      // Log activity
+      await activityLogService.log(
+        req,
+        'Accounts',
+        'Update',
+        payment.invoice_id,
+        `Rejected payment submission for Invoice ${invoice.invoice_number}`
+      );
+    }
+
+    await connection.commit();
+    res.json({ message: `Payment has been successfully ${action === 'Approve' ? 'approved' : 'rejected'}.` });
+  } catch (error) {
+    await connection.rollback();
+    next(error);
+  } finally {
+    connection.release();
+  }
+};
+
+export const getPendingVerifications = async (req, res, next) => {
+  try {
+    const [rows] = await db.query(`
+      SELECT p.*, c.business_name, c.contact_person, i.invoice_number, i.order_id, i.invoice_date, i.total_amount, i.balance_amount
+      FROM payments p
+      JOIN customers c ON p.customer_id = c.customer_id
+      JOIN invoices i ON p.invoice_id = i.invoice_id
+      WHERE p.status = 'Verification Pending'
+      ORDER BY p.created_at ASC
+    `);
+    res.json(rows);
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const createInvoice = async (req, res, next) => {
+  const connection = await db.getConnection();
+  try {
+    await connection.beginTransaction();
+
+    const { customerId, orderId, totalAmount, paidAmount, dueDate, status } = req.body;
+    
+    // Generate unique invoice number
+    const [maxIdRow] = await connection.query("SELECT COALESCE(MAX(invoice_id), 0) + 1 as nextId FROM invoices");
+    const nextId = maxIdRow[0].nextId;
+    const invoiceNumber = `INV-${String(nextId).padStart(6, '0')}`;
+    
+    const paid = paidAmount ? parseFloat(paidAmount) : 0.00;
+    const total = parseFloat(totalAmount);
+    const balance = total - paid;
+    const dateDue = dueDate ? new Date(dueDate) : new Date(Date.now() + 15 * 24 * 60 * 60 * 1000);
+    const orderRef = orderId ? parseInt(orderId) : 0;
+    const invStatus = status || 'Pending';
+
+    await connection.query(
+      `INSERT INTO invoices (invoice_number, order_id, customer_id, due_date, total_amount, paid_amount, balance_amount, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [invoiceNumber, orderRef, customerId, dateDue, total, paid, balance, invStatus]
+    );
+
+    // Get latest ledger balance
+    const [ledgerRows] = await connection.query(
+      "SELECT balance FROM customer_ledger WHERE customer_id = ? ORDER BY date DESC, ledger_id DESC LIMIT 1",
+      [customerId]
+    );
+    let runningBalance = ledgerRows.length > 0 ? parseFloat(ledgerRows[0].balance) : 0.00;
+    runningBalance += total;
+
+    // Insert debit entry in ledger
+    await connection.query(
+      `INSERT INTO customer_ledger (customer_id, description, debit, credit, balance)
+       VALUES (?, ?, ?, 0.00, ?)`,
+      [customerId, `Manual Invoice debit: ${invoiceNumber}`, total, runningBalance]
+    );
+
+    await connection.commit();
+    res.status(201).json({ message: 'Invoice manually created successfully.', invoiceNumber });
+  } catch (error) {
+    await connection.rollback();
+    next(error);
+  } finally {
+    connection.release();
+  }
+};
+
+export const editInvoice = async (req, res, next) => {
+  const connection = await db.getConnection();
+  try {
+    await connection.beginTransaction();
+
+    const { id } = req.params;
+    const { totalAmount, paidAmount, dueDate, status } = req.body;
+
+    const [invRows] = await connection.query("SELECT * FROM invoices WHERE invoice_id = ? FOR UPDATE", [id]);
+    if (invRows.length === 0) {
+      await connection.rollback();
+      return res.status(404).json({ message: 'Invoice not found.' });
+    }
+    const invoice = invRows[0];
+
+    const total = totalAmount ? parseFloat(totalAmount) : parseFloat(invoice.total_amount);
+    const paid = paidAmount ? parseFloat(paidAmount) : parseFloat(invoice.paid_amount);
+    const balance = total - paid;
+    const dateDue = dueDate ? new Date(dueDate) : new Date(invoice.due_date);
+    const invStatus = status || invoice.status;
+
+    await connection.query(
+      `UPDATE invoices 
+       SET total_amount = ?, paid_amount = ?, balance_amount = ?, due_date = ?, status = ?
+       WHERE invoice_id = ?`,
+      [total, paid, balance, dateDue, invStatus, id]
+    );
+
+    await connection.commit();
+    res.json({ message: 'Invoice updated successfully.' });
+  } catch (error) {
+    await connection.rollback();
+    next(error);
+  } finally {
+    connection.release();
   }
 };

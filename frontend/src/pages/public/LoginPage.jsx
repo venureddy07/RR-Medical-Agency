@@ -25,7 +25,7 @@ export const LoginPage = () => {
       if (user.role === 'USER') {
         navigate('/user/home');
       } else {
-        navigate('/admin/dashboard');
+        navigate('/admin/home');
       }
     } catch (err) {
       console.error("Login failed:", err);

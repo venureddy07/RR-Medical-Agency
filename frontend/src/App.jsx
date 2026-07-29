@@ -39,6 +39,7 @@ import AdminSettingsPage from './pages/admin/AdminSettingsPage.jsx';
 import ActivityLogsPage from './pages/admin/ActivityLogsPage.jsx';
 import ContactMessagesPage from './pages/admin/ContactMessagesPage.jsx';
 import AdminPaymentsPage from './pages/admin/AdminPaymentsPage.jsx';
+import AdminHome from './pages/admin/AdminHome.jsx';
 
 // User Portal Pages
 import UserHome from './pages/user/UserHome.jsx';
@@ -99,12 +100,13 @@ function App() {
                   path="/admin"
                   element={
                     <ProtectedRoute>
-                      <RoleRoute allowedRoles={['SUPER_ADMIN', 'ADMIN', 'ORDER_MANAGER', 'DELIVERY_MANAGER', 'INVENTORY_MANAGER']}>
+                      <RoleRoute allowedRoles={['SUPER_ADMIN', 'ADMIN', 'ORDER_MANAGER', 'DELIVERY_MANAGER', 'INVENTORY_MANAGER', 'ACCOUNTS_MANAGER']}>
                         <AdminLayout />
                       </RoleRoute>
                     </ProtectedRoute>
                   }
                 >
+                  <Route path="home" element={<AdminHome />} />
                   <Route path="dashboard" element={<AdminDashboard />} />
                   
                   {/* Medicine CRUD */}
@@ -150,8 +152,8 @@ function App() {
                     } 
                   />
                   
-                  {/* Fallback to dashboard */}
-                  <Route path="" element={<Navigate to="dashboard" replace />} />
+                  {/* Fallback to home */}
+                  <Route path="" element={<Navigate to="home" replace />} />
                 </Route>
 
                 {/* Catch-all fallback */}

@@ -25,10 +25,12 @@ export const UserPaymentsPage = () => {
   const [paymentsList, setPaymentsList] = useState([]);
   
   const [payModalOpen, setPayModalOpen] = useState(false);
+  const [screenshotFile, setScreenshotFile] = useState(null);
   const [paymentForm, setPaymentForm] = useState({
     amount: '',
     paymentMethod: 'UPI',
-    transactionReference: ''
+    transactionReference: '',
+    notes: ''
   });
   const [isPaying, setIsPaying] = useState(false);
 
@@ -53,7 +55,7 @@ export const UserPaymentsPage = () => {
 
   // Summary Metrics calculations
   const metrics = React.useMemo(() => {
-    const outstandingInvoices = invoices.filter(i => ['Unpaid', 'Partially Paid', 'Overdue'].includes(i.status));
+    const outstandingInvoices = invoices.filter(i => ['Pending', 'Partially Paid', 'Overdue', 'Rejected'].includes(i.status));
     const paidInvoices = invoices.filter(i => i.status === 'Paid');
     const overdueInvoices = invoices.filter(i => i.status === 'Overdue');
     const partiallyPaidInvoices = invoices.filter(i => i.status === 'Partially Paid');
@@ -83,7 +85,7 @@ export const UserPaymentsPage = () => {
       // Status Filter
       if (activeStatusTab !== 'All') {
         if (activeStatusTab === 'Outstanding') {
-          if (!['Unpaid', 'Partially Paid', 'Overdue'].includes(invoice.status)) return false;
+          if (!['Pending', 'Partially Paid', 'Overdue', 'Rejected'].includes(invoice.status)) return false;
         } else if (invoice.status !== activeStatusTab) {
           return false;
         }
@@ -129,10 +131,12 @@ export const UserPaymentsPage = () => {
 
   const handleOpenPayModal = (invoice) => {
     setSelectedInvoice(invoice);
+    setScreenshotFile(null);
     setPaymentForm({
       amount: parseFloat(invoice.balance_amount).toFixed(2),
       paymentMethod: 'UPI',
-      transactionReference: `TXN-MOCK-${Math.floor(100000 + Math.random() * 900000)}`
+      transactionReference: `TXN-MOCK-${Math.floor(100000 + Math.random() * 900000)}`,
+      notes: ''
     });
     setPayModalOpen(true);
   };
@@ -141,18 +145,24 @@ export const UserPaymentsPage = () => {
     e.preventDefault();
     setIsPaying(true);
     try {
-      await paymentService.payInvoice({
-        invoiceId: selectedInvoice.invoice_id,
-        amount: parseFloat(paymentForm.amount),
-        paymentMethod: paymentForm.paymentMethod,
-        transactionReference: paymentForm.transactionReference
-      });
+      const formData = new FormData();
+      formData.append('invoiceId', selectedInvoice.invoice_id);
+      formData.append('amount', parseFloat(paymentForm.amount));
+      formData.append('paymentMethod', paymentForm.paymentMethod);
+      formData.append('transactionReference', paymentForm.transactionReference);
+      formData.append('notes', paymentForm.notes);
+      if (screenshotFile) {
+        formData.append('screenshot', screenshotFile);
+      }
+
+      await paymentService.submitPortalPayment(formData);
       setPayModalOpen(false);
       setInvoiceDetailsOpen(false);
+      setScreenshotFile(null);
       fetchPaymentsData();
-      alert("Mock Payment processed successfully. Invoice updated.");
+      alert("Payment receipt uploaded successfully and is now pending verification.");
     } catch (err) {
-      alert(err.response?.data?.message || "Payment processing failed.");
+      alert(err.response?.data?.message || "Payment proof submission failed.");
     } finally {
       setIsPaying(false);
     }
@@ -401,12 +411,12 @@ export const UserPaymentsPage = () => {
                             >
                               <Download className="h-4 w-4" />
                             </button>
-                            {['Unpaid', 'Partially Paid', 'Overdue'].includes(invoice.status) && (
+                            {['Pending', 'Partially Paid', 'Overdue', 'Rejected'].includes(invoice.status) && (
                               <button
                                 onClick={() => handleOpenPayModal(invoice)}
                                 className="px-2.5 py-1 bg-brand-accent hover:bg-blue-700 text-white rounded text-[10px] font-bold shadow-sm transition-colors"
                               >
-                                Pay Now
+                                Submit Payment
                               </button>
                             )}
                           </div>
@@ -469,29 +479,52 @@ export const UserPaymentsPage = () => {
                 <table className="w-full text-left text-xs border-collapse">
                   <thead>
                     <tr className="bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-700 text-slate-500 font-bold uppercase tracking-wider">
-                      <th className="px-6 py-4">Transaction Date</th>
-                      <th className="px-6 py-4">Transaction Details</th>
+                      <th className="px-6 py-4">Date</th>
+                      <th className="px-6 py-4">Invoice Number</th>
                       <th className="px-6 py-4 text-right">Debit (Increase Due)</th>
                       <th className="px-6 py-4 text-right">Credit (Payments)</th>
-                      <th className="px-6 py-4 text-right">Running Balance</th>
+                      <th className="px-6 py-4 text-right">Balance</th>
+                      <th className="px-6 py-4 text-center">Payment Status</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-750">
-                    {ledgerData.ledger.map((entry) => (
-                      <tr key={entry.ledger_id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40 transition-colors">
-                        <td className="px-6 py-4 text-slate-500">{formatDate(entry.date)}</td>
-                        <td className="px-6 py-4 font-semibold text-slate-700 dark:text-slate-300">{entry.description}</td>
-                        <td className="px-6 py-4 text-right font-medium text-rose-600">
-                          {parseFloat(entry.debit) > 0 ? `+${formatCurrency(parseFloat(entry.debit))}` : '-'}
-                        </td>
-                        <td className="px-6 py-4 text-right font-medium text-emerald-600">
-                          {parseFloat(entry.credit) > 0 ? `-${formatCurrency(parseFloat(entry.credit))}` : '-'}
-                        </td>
-                        <td className="px-6 py-4 text-right font-bold text-slate-800 dark:text-slate-100">
-                          {formatCurrency(parseFloat(entry.balance))}
-                        </td>
-                      </tr>
-                    ))}
+                    {ledgerData.ledger.map((entry) => {
+                      const getInvoiceNumberFromDesc = (desc) => {
+                        const match = desc.match(/INV-\d+/i);
+                        return match ? match[0] : 'N/A';
+                      };
+                      const getInvoiceStatus = (desc) => {
+                        const invNum = getInvoiceNumberFromDesc(desc);
+                        if (invNum === 'N/A') return '-';
+                        const inv = invoices.find(i => i.invoice_number === invNum);
+                        return inv ? inv.status : '-';
+                      };
+                      return (
+                        <tr key={entry.ledger_id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40 transition-colors">
+                          <td className="px-6 py-4 text-slate-500">{formatDate(entry.date)}</td>
+                          <td className="px-6 py-4 font-semibold text-slate-700 dark:text-slate-300">
+                            {getInvoiceNumberFromDesc(entry.description)}
+                            <span className="text-[10px] text-slate-400 block font-normal mt-0.5">{entry.description}</span>
+                          </td>
+                          <td className="px-6 py-4 text-right font-medium text-rose-600">
+                            {parseFloat(entry.debit) > 0 ? `+${formatCurrency(parseFloat(entry.debit))}` : '-'}
+                          </td>
+                          <td className="px-6 py-4 text-right font-medium text-emerald-600">
+                            {parseFloat(entry.credit) > 0 ? `-${formatCurrency(parseFloat(entry.credit))}` : '-'}
+                          </td>
+                          <td className="px-6 py-4 text-right font-bold text-slate-800 dark:text-slate-100">
+                            {formatCurrency(parseFloat(entry.balance))}
+                          </td>
+                          <td className="px-6 py-4 text-center">
+                            {getInvoiceStatus(entry.description) !== '-' ? (
+                              <StatusBadge status={getInvoiceStatus(entry.description)} />
+                            ) : (
+                              <span className="text-slate-400">-</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -600,7 +633,7 @@ export const UserPaymentsPage = () => {
 
             {/* Actions */}
             <div className="flex gap-3 justify-end border-t border-slate-200 dark:border-slate-700 pt-4 mt-4">
-              {['Unpaid', 'Partially Paid', 'Overdue'].includes(selectedInvoice.status) && (
+              {['Pending', 'Partially Paid', 'Overdue', 'Rejected'].includes(selectedInvoice.status) && (
                 <>
                   {!selectedInvoice.payment_extension_requested ? (
                     <button
@@ -618,7 +651,7 @@ export const UserPaymentsPage = () => {
                     onClick={() => handleOpenPayModal(selectedInvoice)}
                     className="px-5 py-2 bg-brand-accent hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-md transition-colors"
                   >
-                    Proceed to Pay Now
+                    Submit Payment
                   </button>
                 </>
               )}
@@ -684,7 +717,30 @@ export const UserPaymentsPage = () => {
                   value={paymentForm.transactionReference}
                   onChange={(e) => setPaymentForm({ ...paymentForm, transactionReference: e.target.value })}
                   className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-slate-50 font-mono"
-                  placeholder="e.g. UPI84710484729"
+                  placeholder="e.g. UTR184710484729"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-500 mb-1.5 uppercase tracking-wider">Payment screenshot / PDF proof</label>
+                <input
+                  type="file"
+                  required
+                  accept=".jpg,.jpeg,.png,.pdf"
+                  onChange={(e) => setScreenshotFile(e.target.files[0])}
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-slate-50"
+                />
+                <p className="text-[10px] text-slate-400 mt-1">Accepted formats: JPG, PNG, PDF. Max size: 10MB.</p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-500 mb-1.5 uppercase tracking-wider">Notes / Additional description</label>
+                <textarea
+                  value={paymentForm.notes}
+                  onChange={(e) => setPaymentForm({ ...paymentForm, notes: e.target.value })}
+                  rows={2}
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-slate-50"
+                  placeholder="e.g. Deposited via HDFC bank branch cash counter"
                 />
               </div>
             </div>

@@ -149,7 +149,7 @@ export const ActivityLogsPage = () => {
 
   // List of unique values for select filters
   const modules = ['Authentication', 'Customer', 'Staff', 'Orders', 'Inventory', 'Delivery', 'Discount'];
-  const roles = ['SUPER_ADMIN', 'ADMIN', 'INVENTORY_MANAGER', 'ORDER_MANAGER', 'DELIVERY_MANAGER', 'USER'];
+  const roles = ['SUPER_ADMIN', 'ADMIN', 'ACCOUNTS_MANAGER', 'INVENTORY_MANAGER', 'ORDER_MANAGER', 'DELIVERY_MANAGER', 'USER'];
   const actions = [
     'Login', 'Logout', 'Create', 'Update', 'Delete', 'Approve', 'Reject', 
     'Activate', 'Deactivate', 'Assign Role', 'Reset Password', 'Apply Discount', 

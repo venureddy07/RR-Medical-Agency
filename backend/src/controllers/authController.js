@@ -128,7 +128,7 @@ export const login = async (req, res, next) => {
     const user = users[0];
 
     // Restrict login identifier type based on account role
-    const isStaffRole = ['ORDER_MANAGER', 'INVENTORY_MANAGER', 'DELIVERY_MANAGER'].includes(user.role);
+    const isStaffRole = ['ORDER_MANAGER', 'INVENTORY_MANAGER', 'DELIVERY_MANAGER', 'ACCOUNTS_MANAGER'].includes(user.role);
     if (isStaffRole) {
       if (emailOrBusinessId.toLowerCase() !== user.business_id.toLowerCase()) {
         return res.status(401).json({ message: 'Staff accounts must log in using their Staff ID.' });

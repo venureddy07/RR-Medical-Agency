@@ -40,6 +40,35 @@ export const paymentService = {
   async getReports() {
     const response = await api.get('/payments/reports');
     return response.data;
+  },
+
+  async submitPortalPayment(formData) {
+    const response = await api.post('/payments/submit', formData, {
+      headers: {
+        'Content-Type': 'multipart/form-data'
+      }
+    });
+    return response.data;
+  },
+
+  async getPendingVerifications() {
+    const response = await api.get('/payments/pending');
+    return response.data;
+  },
+
+  async verifyPayment(paymentId, action, notes, approvedAmount) {
+    const response = await api.put(`/payments/verify/${paymentId}`, { action, notes, approvedAmount });
+    return response.data;
+  },
+
+  async createInvoice(data) {
+    const response = await api.post('/payments/invoices', data);
+    return response.data;
+  },
+
+  async editInvoice(id, data) {
+    const response = await api.put(`/payments/invoices/${id}`, data);
+    return response.data;
   }
 };
 

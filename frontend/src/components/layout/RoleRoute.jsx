@@ -30,7 +30,7 @@ export const RoleRoute = ({ children, allowedRoles }) => {
     console.log('RoleRoute access denied:', { user, allowedRoles });
     if (user && user.role === 'USER') {
       return <Navigate to="/user/home" replace />;
-    } else if (user && ['SUPER_ADMIN', 'ADMIN', 'ORDER_MANAGER', 'DELIVERY_MANAGER', 'INVENTORY_MANAGER'].includes(user.role)) {
+    } else if (user && ['SUPER_ADMIN', 'ADMIN', 'ORDER_MANAGER', 'DELIVERY_MANAGER', 'INVENTORY_MANAGER', 'ACCOUNTS_MANAGER'].includes(user.role)) {
       return <Navigate to="/admin/dashboard" replace />;
     }
     return <Navigate to="/login" replace />;

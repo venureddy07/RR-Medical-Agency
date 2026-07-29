@@ -334,7 +334,7 @@ export const acceptOrder = async (req, res, next) => {
     const dueDate = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000);
     await connection.query(
       `INSERT INTO invoices (invoice_number, order_id, customer_id, due_date, total_amount, paid_amount, balance_amount, status)
-       VALUES (?, ?, ?, ?, ?, 0.00, ?, 'Unpaid')`,
+       VALUES (?, ?, ?, ?, ?, 0.00, ?, 'Pending')`,
       [invNumber, id, order.customer_id, dueDate, calculated.total_amount, calculated.total_amount]
     );
 

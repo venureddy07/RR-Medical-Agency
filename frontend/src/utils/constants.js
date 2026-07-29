@@ -38,6 +38,7 @@ export default API_BASE_URL;
 
 export const STAFF_ROLES = [
   'ADMIN',
+  'ACCOUNTS_MANAGER',
   'INVENTORY_MANAGER',
   'ORDER_MANAGER',
   'DELIVERY_MANAGER'

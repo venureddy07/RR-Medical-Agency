@@ -41,6 +41,7 @@ export const StatusBadge = ({ status }) => {
     UNPAID: "bg-amber-50 text-amber-700 border-amber-200",
     OVERDUE: "bg-rose-50 text-rose-700 border-rose-200",
     'ADVANCE PAID': "bg-cyan-50 text-cyan-700 border-cyan-200",
+    'VERIFICATION PENDING': "bg-orange-50 text-orange-700 border-orange-200",
 
     // Ticket Statuses
     OPEN: "bg-blue-50 text-blue-700 border-blue-250",

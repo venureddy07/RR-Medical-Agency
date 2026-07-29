@@ -17,15 +17,23 @@ import StatusBadge from '../../components/ui/StatusBadge.jsx';
 import Modal from '../../components/ui/Modal.jsx';
 import { downloadInvoicePDF, downloadReceiptPDF } from '../../utils/paymentPDF.js';
 import { useTheme } from '../../context/ThemeContext.jsx';
-
+import { useSearchParams } from 'react-router-dom';
 export const AdminPaymentsPage = () => {
   const { theme } = useTheme();
   const [invoices, setInvoices] = useState([]);
   const [customers, setCustomers] = useState([]);
   const [reportsData, setReportsData] = useState(null);
   
-  const [activeTab, setActiveTab] = useState('invoices'); // 'invoices', 'ledger', 'reports'
+  const [searchParams] = useSearchParams();
+  const tabParam = searchParams.get('tab');
+  const [activeTab, setActiveTab] = useState(tabParam || 'invoices'); // 'invoices', 'ledger', 'reports'
   const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    if (tabParam) {
+      setActiveTab(tabParam);
+    }
+  }, [tabParam]);
 
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -57,6 +65,90 @@ export const AdminPaymentsPage = () => {
   const [statusForm, setStatusForm] = useState({ status: 'Paid' });
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
 
+  // Verification Pending States
+  const [pendingPayments, setPendingPayments] = useState([]);
+  const [verificationNotes, setVerificationNotes] = useState('');
+  const [verificationModalOpen, setVerificationModalOpen] = useState(false);
+  const [selectedVerification, setSelectedVerification] = useState(null);
+  const [verificationAction, setVerificationAction] = useState('Approve');
+  const [isVerifying, setIsVerifying] = useState(false);
+  const [approvedAmount, setApprovedAmount] = useState('');
+
+  // Manual Invoice CRUD States
+  const [createInvoiceOpen, setCreateInvoiceOpen] = useState(false);
+  const [editInvoiceOpen, setEditInvoiceOpen] = useState(false);
+  const [createForm, setCreateForm] = useState({
+    customerId: '',
+    orderId: '',
+    totalAmount: '',
+    paidAmount: '0.00',
+    dueDate: '',
+    status: 'Pending'
+  });
+  const [editForm, setEditForm] = useState({
+    invoiceId: '',
+    totalAmount: '',
+    paidAmount: '',
+    dueDate: '',
+    status: ''
+  });
+  const [isCreatingInvoice, setIsCreatingInvoice] = useState(false);
+  const [isEditingInvoice, setIsEditingInvoice] = useState(false);
+
+  const handleCreateInvoiceSubmit = async (e) => {
+    e.preventDefault();
+    setIsCreatingInvoice(true);
+    try {
+      await paymentService.createInvoice({
+        customerId: parseInt(createForm.customerId),
+        orderId: createForm.orderId ? parseInt(createForm.orderId) : null,
+        totalAmount: parseFloat(createForm.totalAmount),
+        paidAmount: parseFloat(createForm.paidAmount),
+        dueDate: createForm.dueDate,
+        status: createForm.status
+      });
+      setCreateInvoiceOpen(false);
+      fetchAdminPaymentsData();
+      alert("Manual invoice created successfully.");
+    } catch (err) {
+      alert(err.response?.data?.message || "Failed to create manual invoice.");
+    } finally {
+      setIsCreatingInvoice(false);
+    }
+  };
+
+  const handleOpenEditInvoice = (invoice) => {
+    setEditForm({
+      invoiceId: invoice.invoice_id,
+      totalAmount: parseFloat(invoice.total_amount).toFixed(2),
+      paidAmount: parseFloat(invoice.paid_amount || 0).toFixed(2),
+      dueDate: invoice.due_date ? new Date(invoice.due_date).toISOString().split('T')[0] : '',
+      status: invoice.status
+    });
+    setInvoiceDetailsOpen(false);
+    setEditInvoiceOpen(true);
+  };
+
+  const handleEditInvoiceSubmit = async (e) => {
+    e.preventDefault();
+    setIsEditingInvoice(true);
+    try {
+      await paymentService.editInvoice(editForm.invoiceId, {
+        totalAmount: parseFloat(editForm.totalAmount),
+        paidAmount: parseFloat(editForm.paidAmount),
+        dueDate: editForm.dueDate,
+        status: editForm.status
+      });
+      setEditInvoiceOpen(false);
+      fetchAdminPaymentsData();
+      alert("Invoice updated successfully.");
+    } catch (err) {
+      alert(err.response?.data?.message || "Failed to update invoice.");
+    } finally {
+      setIsEditingInvoice(false);
+    }
+  };
+
   const fetchAdminPaymentsData = async () => {
     try {
       setIsLoading(true);
@@ -68,10 +160,41 @@ export const AdminPaymentsPage = () => {
 
       const reports = await paymentService.getReports();
       setReportsData(reports);
+
+      const pendingList = await paymentService.getPendingVerifications();
+      setPendingPayments(pendingList);
     } catch (e) {
       console.error("Failed to fetch B2B admin payments statistics", e);
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const handleOpenVerification = (payment, action) => {
+    setSelectedVerification(payment);
+    setVerificationAction(action);
+    setApprovedAmount(parseFloat(payment.amount).toFixed(2));
+    setVerificationNotes(action === 'Approve' ? 'Payment received and verified successfully.' : 'Payment proof verification failed.');
+    setVerificationModalOpen(true);
+  };
+
+  const handleProcessVerification = async (e) => {
+    e.preventDefault();
+    setIsVerifying(true);
+    try {
+      await paymentService.verifyPayment(
+        selectedVerification.payment_id,
+        verificationAction,
+        verificationNotes,
+        verificationAction === 'Approve' ? parseFloat(approvedAmount) : null
+      );
+      setVerificationModalOpen(false);
+      fetchAdminPaymentsData();
+      alert(`Payment verification successfully processed: ${verificationAction}d.`);
+    } catch (err) {
+      alert(err.response?.data?.message || "Failed to process payment verification.");
+    } finally {
+      setIsVerifying(false);
     }
   };
 
@@ -207,16 +330,135 @@ export const AdminPaymentsPage = () => {
     document.body.removeChild(link);
   };
 
+  const handleTriggerReportExport = (reportType, format) => {
+    let headers = [];
+    let rows = [];
+    let filename = `${reportType}_report`;
+
+    if (reportType === 'daily_collection') {
+      filename = 'Daily_Collection_Report';
+      headers = ['Date', 'Amount Collected', 'Transaction Count'];
+      rows = (reportsData?.dailyReport || []).map(r => [
+        new Date(r.date).toLocaleDateString(),
+        parseFloat(r.amount).toFixed(2),
+        r.count
+      ]);
+    } else if (reportType === 'monthly_collection') {
+      filename = 'Monthly_Collection_Report';
+      headers = ['Month', 'Amount Collected', 'Transaction Count'];
+      rows = (reportsData?.monthlyReport || []).map(r => [
+        r.month,
+        parseFloat(r.amount).toFixed(2),
+        r.count
+      ]);
+    } else if (reportType === 'outstanding_customers') {
+      filename = 'Outstanding_Customers_Report';
+      headers = ['Business Name', 'Contact Person', 'Phone', 'Outstanding Balance', 'Last Payment Date'];
+      rows = (reportsData?.outstandingCustomers || []).map(c => [
+        c.business_name,
+        c.contact_person,
+        c.phone,
+        parseFloat(c.outstanding_balance).toFixed(2),
+        c.last_payment_date ? new Date(c.last_payment_date).toLocaleDateString() : 'Never'
+      ]);
+    } else if (reportType === 'overdue_payments') {
+      filename = 'Overdue_Payments_Report';
+      headers = ['Invoice Number', 'Business Name', 'Due Date', 'Total Invoice Amount', 'Outstanding Balance'];
+      rows = invoices
+        .filter(i => i.status === 'Overdue')
+        .map(i => [
+          i.invoice_number,
+          i.business_name,
+          new Date(i.due_date).toLocaleDateString(),
+          parseFloat(i.total_amount).toFixed(2),
+          parseFloat(i.balance_amount).toFixed(2)
+        ]);
+    } else if (reportType === 'customer_ledger') {
+      if (!filterCustomer) {
+        alert("Please select a B2B Customer to export their Ledger Report.");
+        return;
+      }
+      const customer = customers.find(c => String(c.customer_id) === String(filterCustomer));
+      filename = `Ledger_Report_${customer?.business_name?.replace(/\s+/g, '_')}`;
+      headers = ['Date', 'Invoice/Details', 'Debit', 'Credit', 'Running Balance'];
+      rows = (ledgerData?.ledger || []).map(e => [
+        new Date(e.date).toLocaleDateString(),
+        e.description,
+        parseFloat(e.debit).toFixed(2),
+        parseFloat(e.credit).toFixed(2),
+        parseFloat(e.balance).toFixed(2)
+      ]);
+    } else if (reportType === 'payment_verification') {
+      filename = 'Payment_Verification_Audit_Log';
+      headers = ['Invoice Number', 'Claimed Amount', 'UTR Reference', 'Payment Method', 'Verification Status', 'Verified By Name', 'Date Submitted'];
+      rows = pendingPayments.map(p => [
+        p.invoice_number,
+        parseFloat(p.amount).toFixed(2),
+        p.transaction_reference,
+        p.payment_method,
+        p.status,
+        p.verified_by_name || 'Awaiting audit',
+        new Date(p.created_at).toLocaleDateString()
+      ]);
+    }
+
+    if (format === 'PDF') {
+      const printWindow = window.open('', '_blank');
+      printWindow.document.write(`
+        <html>
+          <head>
+            <title>${filename.replace(/_/g, ' ')}</title>
+            <style>
+              body { font-family: sans-serif; padding: 20px; color: #334155; }
+              h1 { font-size: 18px; border-bottom: 2px solid #2563eb; padding-bottom: 8px; margin-bottom: 15px; }
+              table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+              th, td { border: 1px solid #e2e8f0; padding: 6px 10px; text-align: left; font-size: 10px; }
+              th { background-color: #f8fafc; font-weight: bold; }
+              .footer { margin-top: 30px; font-size: 8px; color: #94a3b8; text-align: center; }
+            </style>
+          </head>
+          <body>
+            <h1>${filename.replace(/_/g, ' ')}</h1>
+            <p>Exported On: ${new Date().toLocaleString()}</p>
+            <table>
+              <thead>
+                <tr>
+                  ${headers.map(h => `<th>${h}</th>`).join('')}
+                </tr>
+              </thead>
+              <tbody>
+                ${rows.length === 0 ? '<tr><td colspan="10" style="text-align:center;">No data found</td></tr>' : rows.map(row => `<tr>${row.map(cell => `<td>${cell || '-'}</td>`).join('')}</tr>`).join('')}
+              </tbody>
+            </table>
+            <div class="footer">RR Medical Agency B2B Accounting Department • Confidential Report</div>
+            <script>window.print();</script>
+          </body>
+        </html>
+      `);
+      printWindow.document.close();
+    } else if (format === 'CSV' || format === 'Excel') {
+      const fileExt = format === 'Excel' ? 'xls' : 'csv';
+      const separator = format === 'Excel' ? '\t' : ',';
+      const content = [headers.join(separator), ...rows.map(row => row.map(c => `"${c}"`).join(separator))].join('\n');
+      const blob = new Blob([content], { type: format === 'Excel' ? 'application/vnd.ms-excel' : 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.setAttribute("href", url);
+      link.setAttribute("download", `${filename}.${fileExt}`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    }
+  };
+
   const filteredInvoices = React.useMemo(() => {
     return invoices.filter(i => {
       if (filterCustomer && String(i.customer_id) !== String(filterCustomer)) return false;
-      if (filterStatus) {
         if (filterStatus === 'Outstanding') {
-          if (!['Unpaid', 'Partially Paid', 'Overdue'].includes(i.status)) return false;
+          if (!['Pending', 'Partially Paid', 'Overdue', 'Rejected'].includes(i.status)) return false;
         } else if (i.status !== filterStatus) {
           return false;
         }
-      }
       if (filterStartDate && filterEndDate) {
         const date = new Date(i.invoice_date);
         const start = new Date(filterStartDate);
@@ -255,6 +497,14 @@ export const AdminPaymentsPage = () => {
           <p className="text-xs text-slate-500 dark:text-slate-400">Record customer collections, audit account ledger lines, track late payment aging, and export finance summaries.</p>
         </div>
         <div className="flex gap-2">
+          {['SUPER_ADMIN', 'ADMIN', 'ACCOUNTS_MANAGER'].includes(user?.role) && (
+            <button 
+              onClick={() => setCreateInvoiceOpen(true)}
+              className="flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold transition-colors shadow-sm"
+            >
+              <Plus className="h-3.5 w-3.5" /> Create Manual Invoice
+            </button>
+          )}
           <button 
             onClick={handleExportCollections}
             className="flex items-center gap-1.5 px-4 py-2 border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-850 hover:bg-slate-50 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 transition-colors shadow-sm"
@@ -282,7 +532,7 @@ export const AdminPaymentsPage = () => {
           <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 shadow-sm space-y-1">
             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Outstanding amount</span>
             <h3 className="text-lg font-bold text-rose-600">{formatCurrency(reportsData.summary.outstandingAmount)}</h3>
-            <p className="text-[10px] text-slate-400 font-medium">Unpaid customer balances</p>
+            <p className="text-[10px] text-slate-400 font-medium">Outstanding customer balances</p>
           </div>
 
           <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 shadow-sm space-y-1">
@@ -305,19 +555,24 @@ export const AdminPaymentsPage = () => {
         </div>
       )}
 
-      {/* Main Tabs */}
       <div className="flex border-b border-slate-200 dark:border-slate-700">
         {[
           { id: 'invoices', name: 'Invoices & Ledger Records' },
+          { id: 'pending_verifications', name: 'Verification Pending Inboxes' },
           { id: 'ledger', name: 'Customer Ledgers Statement' },
           { id: 'reports', name: 'Aging & Collections Reporting' }
         ].map(tab => (
           <button
             key={tab.id}
             onClick={() => setActiveTab(tab.id)}
-            className={`px-5 py-3 text-xs font-bold uppercase tracking-wider border-b-2 transition-all ${activeTab === tab.id ? 'border-brand-accent text-brand-accent' : 'border-transparent text-slate-400 hover:text-slate-600'}`}
+            className={`px-5 py-3 text-xs font-bold uppercase tracking-wider border-b-2 transition-all flex items-center ${activeTab === tab.id ? 'border-brand-accent text-brand-accent' : 'border-transparent text-slate-400 hover:text-slate-600'}`}
           >
-            {tab.name}
+            <span>{tab.name}</span>
+            {tab.id === 'pending_verifications' && pendingPayments.length > 0 && (
+              <span className="ml-1.5 px-1.5 py-0.5 rounded-full text-[9px] bg-rose-500 text-white font-bold animate-pulse">
+                {pendingPayments.length}
+              </span>
+            )}
           </button>
         ))}
       </div>
@@ -354,7 +609,9 @@ export const AdminPaymentsPage = () => {
                 <option value="Outstanding">Outstanding</option>
                 <option value="Paid">Paid</option>
                 <option value="Partially Paid">Partially Paid</option>
-                <option value="Unpaid">Unpaid</option>
+                <option value="Pending">Pending</option>
+                <option value="Verification Pending">Verification Pending</option>
+                <option value="Rejected">Rejected</option>
                 <option value="Overdue">Overdue</option>
                 <option value="Cancelled">Cancelled</option>
               </select>
@@ -466,7 +723,7 @@ export const AdminPaymentsPage = () => {
                             >
                               <Download className="h-4 w-4" />
                             </button>
-                            {['Unpaid', 'Partially Paid', 'Overdue'].includes(inv.status) && (
+                            {['Pending', 'Partially Paid', 'Overdue', 'Rejected'].includes(inv.status) && (
                               <button
                                 onClick={() => handleOpenRecordPayment(inv)}
                                 className="px-2 py-0.75 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-[10px] font-bold shadow-sm transition-colors"
@@ -609,6 +866,65 @@ export const AdminPaymentsPage = () => {
       {/* SUB TAB: REPORTS & ANALYTICS */}
       {activeTab === 'reports' && reportsData && (
         <div className="space-y-6">
+          {/* ACCOUNTS MANAGER REPORTS EXPORT COMMAND CENTER */}
+          <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-5 rounded-xl shadow-sm space-y-4">
+            <div>
+              <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100">Accounts Manager Reports Export Command Center</h3>
+              <p className="text-[10px] text-slate-400">Generate and export official PDF, Excel, or CSV formats for audit trails.</p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {[
+                { id: 'daily_collection', name: 'Daily Collection Report', desc: 'Summary of payments collected day-by-day.' },
+                { id: 'monthly_collection', name: 'Monthly Collection Report', desc: 'Consolidated monthly revenue collections logs.' },
+                { id: 'outstanding_customers', name: 'Outstanding Customers List', desc: 'Active B2B customer outstanding balance details.' },
+                { id: 'overdue_payments', name: 'Overdue Payments Aging list', desc: 'Invoices that have crossed 15-day credit limits.' },
+                { id: 'customer_ledger', name: 'Customer Ledger Report', desc: 'Running transaction statement of B2B accounts.' },
+                { id: 'payment_verification', name: 'Payment Verification Audit Log', desc: 'Verification status trails, audit remarks and staff logs.' }
+              ].map(rep => (
+                <div key={rep.id} className="border border-slate-200 dark:border-slate-750 p-4 rounded-xl space-y-3 bg-slate-50/50 dark:bg-slate-900/30">
+                  <div>
+                    <h4 className="text-xs font-bold text-slate-850 dark:text-slate-200">{rep.name}</h4>
+                    <p className="text-[9px] text-slate-450 mt-0.5">{rep.desc}</p>
+                  </div>
+                  
+                  {rep.id === 'customer_ledger' && (
+                    <select
+                      value={filterCustomer}
+                      onChange={(e) => setFilterCustomer(e.target.value)}
+                      className="w-full border border-slate-300 rounded-lg px-2.5 py-1 text-[10px] focus:ring-1 focus:ring-blue-500 focus:outline-none bg-white font-semibold"
+                    >
+                      <option value="">Select B2B Customer...</option>
+                      {customers.map(c => (
+                        <option key={c.customer_id} value={c.customer_id}>{c.business_name}</option>
+                      ))}
+                    </select>
+                  )}
+
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => handleTriggerReportExport(rep.id, 'PDF')}
+                      className="flex-1 py-1 text-[10px] bg-rose-600 hover:bg-rose-700 text-white rounded font-bold transition-colors"
+                    >
+                      PDF
+                    </button>
+                    <button
+                      onClick={() => handleTriggerReportExport(rep.id, 'Excel')}
+                      className="flex-1 py-1 text-[10px] bg-emerald-600 hover:bg-emerald-700 text-white rounded font-bold transition-colors"
+                    >
+                      Excel
+                    </button>
+                    <button
+                      onClick={() => handleTriggerReportExport(rep.id, 'CSV')}
+                      className="flex-1 py-1 text-[10px] bg-blue-600 hover:bg-blue-700 text-white rounded font-bold transition-colors"
+                    >
+                      CSV
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
           {/* Analytics visualization row */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Collections Trend Bar Chart */}
@@ -747,6 +1063,89 @@ export const AdminPaymentsPage = () => {
         </div>
       )}
 
+      {/* SUB TAB: PENDING VERIFICATIONS */}
+      {activeTab === 'pending_verifications' && (
+        <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5 shadow-sm space-y-4">
+          <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100">Pending Payment Receipts Verification Inbox</h3>
+              <p className="text-[10px] text-slate-400">Review, approve, or reject customer-submitted payment claims and UTR transactions.</p>
+            </div>
+            <span className="text-[10px] font-bold text-orange-600 bg-orange-50 border border-orange-200 px-2 py-0.5 rounded-lg uppercase tracking-wider">
+              {pendingPayments.length} Pending Claim(s)
+            </span>
+          </div>
+
+          {pendingPayments.length === 0 ? (
+            <div className="text-center py-12 text-slate-400 space-y-2">
+              <CheckCircle2 className="h-10 w-10 text-emerald-500 mx-auto" />
+              <p className="text-xs font-semibold">Verification queue is completely clear!</p>
+              <p className="text-[10px]">All customer payment receipt logs have been verified.</p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-700 text-slate-450 font-bold uppercase text-[10px]">
+                    <th className="p-3">Client details</th>
+                    <th className="p-3">Invoice Number</th>
+                    <th className="p-3">Claimed Amount</th>
+                    <th className="p-3">Reference (UTR)</th>
+                    <th className="p-3">Payment Method</th>
+                    <th className="p-3">Date Claimed</th>
+                    <th className="p-3">Payment Proof</th>
+                    <th className="p-3 text-right">Verification Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-750">
+                  {pendingPayments.map(p => (
+                    <tr key={p.payment_id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30">
+                      <td className="p-3">
+                        <span className="font-bold text-slate-800 dark:text-slate-100 block">{p.business_name}</span>
+                        <span className="text-[10px] text-slate-400">{p.contact_person}</span>
+                      </td>
+                      <td className="p-3 font-semibold text-brand-blue">{p.invoice_number}</td>
+                      <td className="p-3 font-bold text-slate-800 dark:text-slate-100">{formatCurrency(parseFloat(p.amount))}</td>
+                      <td className="p-3 font-mono font-bold text-slate-500 dark:text-slate-450">{p.transaction_reference}</td>
+                      <td className="p-3 font-semibold">{p.payment_method}</td>
+                      <td className="p-3 text-slate-400">{formatDate(p.created_at)}</td>
+                      <td className="p-3">
+                        {p.attachment_path ? (
+                          <a
+                            href={`${import.meta.env.VITE_API_URL || 'http://localhost:5000'}${p.attachment_path}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 font-bold rounded-lg transition-colors inline-flex border border-blue-200"
+                          >
+                            <Eye className="h-3 w-3" /> View Proof
+                          </a>
+                        ) : (
+                          <span className="text-[10px] text-slate-400 italic">No proof uploaded</span>
+                        )}
+                      </td>
+                      <td className="p-3 text-right space-x-2 shrink-0">
+                        <button
+                          onClick={() => handleOpenVerification(p, 'Approve')}
+                          className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs shadow-sm transition-colors"
+                        >
+                          Approve
+                        </button>
+                        <button
+                          onClick={() => handleOpenVerification(p, 'Reject')}
+                          className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-bold text-xs shadow-sm transition-colors"
+                        >
+                          Reject
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* DETAILS DRAWER MODAL */}
       {selectedInvoice && (
         <Modal 
@@ -847,7 +1246,7 @@ export const AdminPaymentsPage = () => {
 
             {/* Action buttons */}
             <div className="flex gap-3 justify-end border-t border-slate-200 dark:border-slate-700 pt-4 mt-4">
-              {['Unpaid', 'Partially Paid', 'Overdue'].includes(selectedInvoice.status) && (
+              {['Pending', 'Partially Paid', 'Overdue', 'Rejected'].includes(selectedInvoice.status) && (
                 <button
                   onClick={() => handleOpenRecordPayment(selectedInvoice)}
                   className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-md transition-colors"
@@ -855,9 +1254,17 @@ export const AdminPaymentsPage = () => {
                   Record Collection Payment
                 </button>
               )}
+              {['SUPER_ADMIN', 'ADMIN', 'ACCOUNTS_MANAGER'].includes(user?.role) && (
+                <button
+                  onClick={() => handleOpenEditInvoice(selectedInvoice)}
+                  className="px-4 py-2 bg-indigo-650 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-md transition-colors"
+                >
+                  Edit Invoice
+                </button>
+              )}
               <button
                 onClick={() => handleOpenStatusModal(selectedInvoice)}
-                className="px-4 py-2 border border-slate-200 dark:border-slate-700 bg-white hover:bg-slate-50 rounded-xl text-xs font-bold text-slate-600 transition-colors shadow-sm"
+                className="px-4 py-2 border border-slate-200 dark:border-slate-700 bg-white hover:bg-slate-50 rounded-xl text-xs font-bold text-slate-655 transition-colors shadow-sm"
               >
                 Change Invoice Status
               </button>
@@ -975,7 +1382,9 @@ export const AdminPaymentsPage = () => {
                 >
                   <option value="Paid">Paid (Invoice fully settled)</option>
                   <option value="Partially Paid">Partially Paid (Partial settlement)</option>
-                  <option value="Unpaid">Unpaid (Awaiting payment)</option>
+                  <option value="Pending">Pending (Awaiting payment)</option>
+                  <option value="Verification Pending">Verification Pending</option>
+                  <option value="Rejected">Rejected (Verification failed)</option>
                   <option value="Overdue">Overdue (Due date passed)</option>
                   <option value="Cancelled">Cancelled (Order voided / Offset ledger)</option>
                 </select>
@@ -996,6 +1405,321 @@ export const AdminPaymentsPage = () => {
               <button
                 type="button"
                 onClick={() => setStatusModalOpen(false)}
+                className="px-4 py-2 border border-slate-200 dark:border-slate-700 bg-white hover:bg-slate-50 rounded-xl text-xs font-bold text-slate-500 transition-colors"
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {/* VERIFICATION DECISION MODAL */}
+      {selectedVerification && (
+        <Modal
+          isOpen={verificationModalOpen}
+          onClose={() => setVerificationModalOpen(false)}
+          title={`${verificationAction === 'Approve' ? 'Approve Payment Claim' : 'Reject Payment Claim'}: ${selectedVerification.invoice_number}`}
+        >
+          <form onSubmit={handleProcessVerification} className="space-y-4 text-slate-800 dark:text-slate-200">
+            <div className="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-4 rounded-xl text-xs space-y-2.5">
+              <div className="grid grid-cols-2 gap-x-4 gap-y-2 border-b border-slate-250 pb-2.5">
+                <div>
+                  <span className="text-[10px] text-slate-400 font-bold block uppercase tracking-wide">Client Details</span>
+                  <span className="font-semibold text-slate-800 dark:text-slate-200">{selectedVerification.contact_person}</span>
+                  <span className="block font-bold text-slate-900 dark:text-slate-100 text-[11px]">{selectedVerification.business_name}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-400 font-bold block uppercase tracking-wide">Order & Invoice ID</span>
+                  <span className="font-mono font-bold text-slate-800 dark:text-slate-200 block">Order Ref: #{selectedVerification.order_id}</span>
+                  <span className="font-bold text-brand-blue block">Inv No: {selectedVerification.invoice_number}</span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 py-1 border-b border-slate-250 pb-2.5">
+                <div>
+                  <span className="text-[9px] text-slate-400 font-bold block uppercase tracking-wide">Invoice Date</span>
+                  <span className="font-semibold block">{formatDate(selectedVerification.invoice_date)}</span>
+                </div>
+                <div>
+                  <span className="text-[9px] text-slate-400 font-bold block uppercase tracking-wide">Total Invoice Value</span>
+                  <span className="font-bold text-slate-800 dark:text-slate-200 block">{formatCurrency(parseFloat(selectedVerification.total_amount))}</span>
+                </div>
+                <div>
+                  <span className="text-[9px] text-slate-400 font-bold block uppercase tracking-wide">Remaining Due Balance</span>
+                  <span className="font-bold text-rose-600 block">{formatCurrency(parseFloat(selectedVerification.balance_amount))}</span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 py-1">
+                <div>
+                  <span className="text-[9px] text-slate-400 font-bold block uppercase tracking-wide">Amount Submitted</span>
+                  <span className="font-bold text-brand-blue text-sm block">{formatCurrency(parseFloat(selectedVerification.amount))}</span>
+                </div>
+                <div>
+                  <span className="text-[9px] text-slate-400 font-bold block uppercase tracking-wide">Payment Method</span>
+                  <span className="font-semibold block">{selectedVerification.payment_method}</span>
+                </div>
+                <div>
+                  <span className="text-[9px] text-slate-400 font-bold block uppercase tracking-wide">Submission Time</span>
+                  <span className="font-semibold block">{formatDate(selectedVerification.created_at)}</span>
+                </div>
+              </div>
+
+              <div className="border-t border-slate-250 pt-2">
+                <span className="text-[9px] text-slate-400 font-bold block uppercase tracking-wide">Transaction reference (UTR)</span>
+                <span className="font-mono font-bold text-slate-800 dark:text-slate-100 text-xs block select-all">{selectedVerification.transaction_reference}</span>
+              </div>
+
+              {selectedVerification.attachment_path && (
+                <div className="border-t border-slate-250 pt-3">
+                  <span className="text-[9px] text-slate-400 font-bold block uppercase tracking-wide mb-1.5">Uploaded Proof Screenshot / Receipt</span>
+                  <div className="bg-slate-100 dark:bg-slate-950 p-2 rounded-lg border border-slate-250 flex items-center justify-center">
+                    <img 
+                      src={`${import.meta.env.VITE_API_URL || 'http://localhost:5000'}${selectedVerification.attachment_path}`} 
+                      alt="Payment Claim Screenshot"
+                      className="max-h-60 rounded object-contain cursor-zoom-in"
+                      onClick={() => window.open(`${import.meta.env.VITE_API_URL || 'http://localhost:5000'}${selectedVerification.attachment_path}`, '_blank')}
+                    />
+                  </div>
+                  <p className="text-[9px] text-slate-400 mt-1 text-center">Click image above to preview full size in new tab</p>
+                </div>
+              )}
+            </div>
+
+            {verificationAction === 'Approve' && (
+              <div>
+                <label className="block text-xs font-bold text-slate-500 mb-1.5 uppercase tracking-wider">Approved / Verified Amount (INR)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  required
+                  max={parseFloat(selectedVerification.balance_amount)}
+                  value={approvedAmount}
+                  onChange={(e) => setApprovedAmount(e.target.value)}
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-slate-50 font-bold"
+                />
+                <p className="text-[10px] text-slate-400 mt-1">
+                  Adjust this value to record a **Partial Payment** verification decision if it differs from the claimed amount.
+                </p>
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-bold text-slate-500 mb-1.5 uppercase tracking-wider">
+                {verificationAction === 'Approve' ? 'Approval Notes' : 'Rejection Reason (Will be sent to client)'}
+              </label>
+              <textarea
+                value={verificationNotes}
+                onChange={(e) => setVerificationNotes(e.target.value)}
+                required
+                rows={3}
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-slate-50"
+                placeholder={verificationAction === 'Approve' ? 'e.g. Verified transaction reference at Bank Account ledger.' : 'e.g. UTR reference number not found in bank ledger statement.'}
+              />
+            </div>
+
+            <div className="flex gap-3 justify-end border-t border-slate-200 dark:border-slate-700 pt-4 mt-4">
+              <button
+                type="submit"
+                disabled={isVerifying}
+                className={`px-5 py-2 text-white rounded-xl text-xs font-bold shadow-md transition-colors ${verificationAction === 'Approve' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-rose-600 hover:bg-rose-700'}`}
+              >
+                {isVerifying ? "Processing..." : `Confirm ${verificationAction}`}
+              </button>
+              <button
+                type="button"
+                onClick={() => setVerificationModalOpen(false)}
+                className="px-4 py-2 border border-slate-200 dark:border-slate-700 bg-white hover:bg-slate-50 rounded-xl text-xs font-bold text-slate-500 transition-colors"
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+      {/* CREATE MANUAL INVOICE MODAL */}
+      {createInvoiceOpen && (
+        <Modal
+          isOpen={createInvoiceOpen}
+          onClose={() => setCreateInvoiceOpen(false)}
+          title="Create Manual Invoice Statement"
+        >
+          <form onSubmit={handleCreateInvoiceSubmit} className="space-y-4 text-slate-800 dark:text-slate-200">
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-500 mb-1 uppercase tracking-wider">Select B2B Customer</label>
+                <select
+                  required
+                  value={createForm.customerId}
+                  onChange={(e) => setCreateForm({ ...createForm, customerId: e.target.value })}
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-slate-50 font-semibold"
+                >
+                  <option value="">Choose B2B Customer...</option>
+                  {customers.map(c => (
+                    <option key={c.customer_id} value={c.customer_id}>{c.business_name} ({c.contact_person})</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1 uppercase tracking-wider">Total Invoice Amount (INR)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    required
+                    value={createForm.totalAmount}
+                    onChange={(e) => setCreateForm({ ...createForm, totalAmount: e.target.value })}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-slate-50 font-bold"
+                    placeholder="0.00"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1 uppercase tracking-wider">Prepaid / Settled Amount</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    required
+                    value={createForm.paidAmount}
+                    onChange={(e) => setCreateForm({ ...createForm, paidAmount: e.target.value })}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-slate-50 font-bold"
+                    placeholder="0.00"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1 uppercase tracking-wider">Payment Due Date</label>
+                  <input
+                    type="date"
+                    required
+                    value={createForm.dueDate}
+                    onChange={(e) => setCreateForm({ ...createForm, dueDate: e.target.value })}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-slate-50 font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1 uppercase tracking-wider">Initial Invoice Status</label>
+                  <select
+                    value={createForm.status}
+                    onChange={(e) => setCreateForm({ ...createForm, status: e.target.value })}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-slate-50 font-semibold"
+                  >
+                    <option value="Pending">Pending (Unpaid)</option>
+                    <option value="Partially Paid">Partially Paid</option>
+                    <option value="Paid">Paid (Fully Settled)</option>
+                    <option value="Overdue">Overdue</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-500 mb-1 uppercase tracking-wider">Order ID Reference (Optional)</label>
+                <input
+                  type="number"
+                  value={createForm.orderId}
+                  onChange={(e) => setCreateForm({ ...createForm, orderId: e.target.value })}
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-slate-50"
+                  placeholder="e.g. 1024"
+                />
+              </div>
+            </div>
+
+            <div className="flex gap-3 justify-end border-t border-slate-200 dark:border-slate-700 pt-4 mt-4">
+              <button
+                type="submit"
+                disabled={isCreatingInvoice}
+                className="px-5 py-2 bg-indigo-650 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-md transition-colors"
+              >
+                {isCreatingInvoice ? "Creating Invoice..." : "Create Invoice"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setCreateInvoiceOpen(false)}
+                className="px-4 py-2 border border-slate-200 dark:border-slate-700 bg-white hover:bg-slate-50 rounded-xl text-xs font-bold text-slate-500 transition-colors"
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {/* EDIT MANUAL INVOICE MODAL */}
+      {editInvoiceOpen && (
+        <Modal
+          isOpen={editInvoiceOpen}
+          onClose={() => setEditInvoiceOpen(false)}
+          title="Edit Invoice Details"
+        >
+          <form onSubmit={handleEditInvoiceSubmit} className="space-y-4 text-slate-800 dark:text-slate-200">
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1 uppercase tracking-wider">Total Invoice Amount (INR)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    required
+                    value={editForm.totalAmount}
+                    onChange={(e) => setEditForm({ ...editForm, totalAmount: e.target.value })}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-slate-50 font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1 uppercase tracking-wider">Settled Amount</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    required
+                    value={editForm.paidAmount}
+                    onChange={(e) => setEditForm({ ...editForm, paidAmount: e.target.value })}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-slate-50 font-bold"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1 uppercase tracking-wider">Payment Due Date</label>
+                  <input
+                    type="date"
+                    required
+                    value={editForm.dueDate}
+                    onChange={(e) => setEditForm({ ...editForm, dueDate: e.target.value })}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-slate-50 font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1 uppercase tracking-wider">Invoice Status</label>
+                  <select
+                    value={editForm.status}
+                    onChange={(e) => setEditForm({ ...editForm, status: e.target.value })}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-slate-50 font-semibold"
+                  >
+                    <option value="Pending">Pending (Unpaid)</option>
+                    <option value="Partially Paid">Partially Paid</option>
+                    <option value="Paid">Paid (Fully Settled)</option>
+                    <option value="Overdue">Overdue</option>
+                    <option value="Cancelled">Cancelled</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex gap-3 justify-end border-t border-slate-200 dark:border-slate-700 pt-4 mt-4">
+              <button
+                type="submit"
+                disabled={isEditingInvoice}
+                className="px-5 py-2 bg-indigo-650 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-md transition-colors"
+              >
+                {isEditingInvoice ? "Saving Changes..." : "Save Invoice"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditInvoiceOpen(false)}
                 className="px-4 py-2 border border-slate-200 dark:border-slate-700 bg-white hover:bg-slate-50 rounded-xl text-xs font-bold text-slate-500 transition-colors"
               >
                 Cancel

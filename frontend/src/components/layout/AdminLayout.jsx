@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Outlet, Link, useNavigate, useLocation } from 'react-router-dom';
 import Sidebar from './Sidebar.jsx';
-import { Bell, User, Menu, X, ShieldAlert, LayoutDashboard, Syringe, ClipboardList, CreditCard } from 'lucide-react';
+import { Bell, User, Menu, X, ShieldAlert, LayoutDashboard, Syringe, ClipboardList, CreditCard, Home } from 'lucide-react';
 import useAuth from '../../hooks/useAuth.js';
 import useNotifications from '../../hooks/useNotifications.js';
 import { formatDate } from '../../utils/formatDate.js';
@@ -195,7 +195,7 @@ export const AdminLayout = () => {
       {/* Mobile Bottom Navigation Bar */}
       <div className="md:hidden fixed bottom-0 left-0 right-0 h-16 bg-brand-navy border-t border-slate-700 flex items-center justify-around z-40 text-white px-2">
         {[
-          { name: 'Dashboard', path: '/admin/dashboard', icon: LayoutDashboard },
+          { name: 'Home', path: '/admin/home', icon: Home },
           { name: 'Medicines', path: '/admin/medicines', icon: Syringe },
           { name: 'Orders', path: '/admin/orders', icon: ClipboardList },
           { name: 'Payments', path: '/admin/payments', icon: CreditCard },

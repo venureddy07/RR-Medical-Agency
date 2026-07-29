@@ -24,7 +24,9 @@ import {
   Mail,
   CreditCard,
   X,
-  MessageSquare
+  MessageSquare,
+  TrendingUp,
+  Landmark
 } from 'lucide-react';
 import supportService from '../../services/supportService.js';
 import useAuth from '../../hooks/useAuth.js';
@@ -57,6 +59,7 @@ export const Sidebar = ({ type, isOpen, onClose }) => {
 
   // Define navigation lists based on role type
   const adminMenu = [
+    { name: 'Home', path: '/admin/home', icon: Home },
     { name: 'Dashboard', path: '/admin/dashboard', icon: LayoutDashboard },
     { name: 'Medicines', path: '/admin/medicines', icon: MedicineIcon },
     { name: 'Inventory', path: '/admin/inventory', icon: Boxes },
@@ -94,7 +97,18 @@ export const Sidebar = ({ type, isOpen, onClose }) => {
     { name: 'Business Profile', path: '/user/profile', icon: ProfileIcon }
   ];
 
-  const menuItems = type === 'admin' ? adminMenu : userMenu;
+  let menuItems = type === 'admin' ? adminMenu : userMenu;
+  if (type === 'admin' && user?.role === 'ACCOUNTS_MANAGER') {
+    menuItems = [
+      { name: 'Dashboard', path: '/admin/dashboard', icon: LayoutDashboard },
+      { name: 'Payments', path: '/admin/payments?tab=pending_verifications', icon: CreditCard },
+      { name: 'Invoices', path: '/admin/payments?tab=invoices', icon: FileText },
+      { name: 'Customer Ledger', path: '/admin/payments?tab=ledger', icon: TrendingUp },
+      { name: 'Payment Support', path: '/admin/support', icon: MessageSquare },
+      { name: 'Reports', path: '/admin/payments?tab=reports', icon: Landmark },
+      { name: 'Notifications', path: '/admin/notifications', icon: Bell, badge: true }
+    ];
+  }
 
   return (
     <aside 

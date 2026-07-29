@@ -7,7 +7,7 @@ const getRoleLevel = (role, adminAuthority) => {
   if (role === 'SUPER_ADMIN') return 4;
   if (role === 'ADMIN') return 3;
   if (adminAuthority === 1) return 2;
-  if (['ORDER_MANAGER', 'INVENTORY_MANAGER', 'DELIVERY_MANAGER'].includes(role)) return 1;
+  if (['ORDER_MANAGER', 'INVENTORY_MANAGER', 'DELIVERY_MANAGER', 'ACCOUNTS_MANAGER'].includes(role)) return 1;
   return 0;
 };
 
@@ -16,6 +16,7 @@ const getUserMaxLevel = (role, secondaryRole, adminAuthority) => {
   const secondaryLvl = secondaryRole ? getRoleLevel(secondaryRole, adminAuthority) : 0;
   return Math.max(primaryLvl, secondaryLvl);
 };
+
 
 const validateHierarchy = async (req, res, targetStaff, actionName) => {
   const reqLevel = getUserMaxLevel(req.user.role, req.user.secondary_role, req.user.admin_authority);
@@ -105,8 +106,14 @@ export const addStaff = async (req, res, next) => {
       secRole = null;
     }
 
+    // Reject any request to create SUPER_ADMIN with 403 Forbidden
+    if (primaryRole === 'SUPER_ADMIN' || secRole === 'SUPER_ADMIN') {
+      await connection.rollback();
+      return res.status(403).json({ message: 'Forbidden: Creating SUPER_ADMIN is restricted.' });
+    }
+
     // Role validations
-    const allowedRoles = ['ORDER_MANAGER', 'INVENTORY_MANAGER', 'DELIVERY_MANAGER'];
+    const allowedRoles = ['ORDER_MANAGER', 'INVENTORY_MANAGER', 'DELIVERY_MANAGER', 'ACCOUNTS_MANAGER'];
     const activeRoles = [primaryRole, secRole].filter(Boolean);
 
     if (activeRoles.length === 0) {
@@ -166,19 +173,20 @@ export const addStaff = async (req, res, next) => {
     if (isStaffRole) {
       if (!staffId) {
         await connection.rollback();
-        return res.status(400).json({ message: 'Staff ID is required for staff roles.' });
+        return res.status(400).json({ message: 'Staff ID is required.' });
       }
 
       let prefix = '';
-      if (primaryRole === 'ORDER_MANAGER') prefix = 'OM';
-      else if (primaryRole === 'INVENTORY_MANAGER') prefix = 'IM';
+      if (primaryRole === 'ACCOUNTS_MANAGER') prefix = 'AM';
       else if (primaryRole === 'DELIVERY_MANAGER') prefix = 'DM';
+      else if (primaryRole === 'INVENTORY_MANAGER') prefix = 'IM';
+      else if (primaryRole === 'ORDER_MANAGER') prefix = 'OM';
 
-      const regex = new RegExp(`^${prefix}\\d{4}$`);
+      const regex = new RegExp(`^${prefix}\\d+$`);
       if (!regex.test(staffId)) {
         await connection.rollback();
         return res.status(400).json({ 
-          message: `Invalid Staff ID format. For ${primaryRole.replace('_', ' ')}, it must start with '${prefix}' followed by exactly 4 digits (e.g. ${prefix}1001).` 
+          message: `Invalid Staff ID format. For ${primaryRole.replace('_', ' ')}, it must start with '${prefix}' followed by digits.` 
         });
       }
 
@@ -190,7 +198,7 @@ export const addStaff = async (req, res, next) => {
 
       if (existingStaffId.length > 0) {
         await connection.rollback();
-        return res.status(400).json({ message: 'This Staff ID is already assigned. Please use a unique Staff ID.' });
+        return res.status(400).json({ message: 'Staff ID already exists.' });
       }
 
       businessId = staffId;
@@ -506,8 +514,14 @@ export const updateStaff = async (req, res, next) => {
       });
     }
 
+    // Reject any request to update role to SUPER_ADMIN with 403 Forbidden
+    if (primaryRole === 'SUPER_ADMIN' || secRole === 'SUPER_ADMIN') {
+      await connection.rollback();
+      return res.status(403).json({ message: 'Forbidden: Updating role to SUPER_ADMIN is restricted.' });
+    }
+
     // Role validations
-    const allowedRoles = ['ORDER_MANAGER', 'INVENTORY_MANAGER', 'DELIVERY_MANAGER'];
+    const allowedRoles = ['ORDER_MANAGER', 'INVENTORY_MANAGER', 'DELIVERY_MANAGER', 'ACCOUNTS_MANAGER'];
     const activeRoles = [primaryRole, secRole].filter(Boolean);
 
     if (activeRoles.length === 0) {
@@ -544,15 +558,16 @@ export const updateStaff = async (req, res, next) => {
       const isStaffRole = allowedRoles.includes(primaryRole);
       if (isStaffRole) {
         let prefix = '';
-        if (primaryRole === 'ORDER_MANAGER') prefix = 'OM';
-        else if (primaryRole === 'INVENTORY_MANAGER') prefix = 'IM';
+        if (primaryRole === 'ACCOUNTS_MANAGER') prefix = 'AM';
         else if (primaryRole === 'DELIVERY_MANAGER') prefix = 'DM';
+        else if (primaryRole === 'INVENTORY_MANAGER') prefix = 'IM';
+        else if (primaryRole === 'ORDER_MANAGER') prefix = 'OM';
 
-        const regex = new RegExp(`^${prefix}\\d{4}$`);
+        const regex = new RegExp(`^${prefix}\\d+$`);
         if (!regex.test(checkStaffId)) {
           await connection.rollback();
           return res.status(400).json({ 
-            message: `Invalid Staff ID format. For ${primaryRole.replace('_', ' ')}, it must start with '${prefix}' followed by exactly 4 digits.` 
+            message: `Invalid Staff ID format. For ${primaryRole.replace('_', ' ')}, it must start with '${prefix}' followed by digits.` 
           });
         }
       }
@@ -560,7 +575,7 @@ export const updateStaff = async (req, res, next) => {
       const [dupId] = await connection.query('SELECT user_id FROM users WHERE business_id = ?', [checkStaffId]);
       if (dupId.length > 0) {
         await connection.rollback();
-        return res.status(400).json({ message: 'Staff ID is already registered.' });
+        return res.status(400).json({ message: 'Staff ID already exists.' });
       }
     }
 

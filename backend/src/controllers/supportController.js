@@ -21,6 +21,9 @@ Link: http://localhost:3000/${toEmail.includes('rrmedicals') ? 'admin' : 'user'}
 
 // Helper to validate category restrictions for staff roles
 const getRestrictedCategories = (role) => {
+  if (role === 'ACCOUNTS_MANAGER') {
+    return ['Payment', 'Account Issue'];
+  }
   if (role === 'ORDER_MANAGER') {
     return ['Order Issue', 'Return / Replacement'];
   }
@@ -58,11 +61,34 @@ export const createTicket = async (req, res, next) => {
     const nextId = maxIdRow[0].nextId;
     const ticketNumber = `RR-${new Date().getFullYear()}-${String(nextId).padStart(6, '0')}`;
 
-    // Insert ticket
+    // Auto-assignment based on ticket category
+    let assignedStaffId = null;
+    let assignedRole = null;
+    if (category === 'Payment' || category === 'Account Issue') {
+      assignedRole = 'ACCOUNTS_MANAGER';
+    } else if (category === 'Order Issue' || category === 'Return / Replacement') {
+      assignedRole = 'ORDER_MANAGER';
+    } else if (category === 'Delivery') {
+      assignedRole = 'DELIVERY_MANAGER';
+    } else if (category === 'Product Availability' || category === 'Damaged Medicine') {
+      assignedRole = 'INVENTORY_MANAGER';
+    } else {
+      assignedRole = 'SUPER_ADMIN';
+    }
+
+    const [staffRows] = await connection.query(
+      "SELECT staff_id FROM staff WHERE staff_role = ? AND status = 'ACTIVE' LIMIT 1",
+      [assignedRole]
+    );
+    if (staffRows.length > 0) {
+      assignedStaffId = staffRows[0].staff_id;
+    }
+
+    // Insert ticket with auto-assigned staff
     const [tktResult] = await connection.query(
-      `INSERT INTO support_tickets (ticket_number, customer_id, subject, category, priority, status)
-       VALUES (?, ?, ?, ?, ?, 'Open')`,
-      [ticketNumber, customerId, subject, category, priority]
+      `INSERT INTO support_tickets (ticket_number, customer_id, subject, category, priority, status, assigned_staff_id)
+       VALUES (?, ?, ?, ?, ?, 'Open', ?)`,
+      [ticketNumber, customerId, subject, category, priority, assignedStaffId]
     );
     const ticketId = tktResult.insertId;
 
@@ -79,6 +105,17 @@ export const createTicket = async (req, res, next) => {
        VALUES (?, 'CREATED', 'Ticket created by customer.', ?)`,
       [ticketId, customer.business_name]
     );
+
+    // If auto-assigned, log in timeline
+    if (assignedStaffId) {
+      const [staffDetails] = await connection.query('SELECT staff_name FROM staff WHERE staff_id = ?', [assignedStaffId]);
+      const staffName = staffDetails[0]?.staff_name || 'Staff Specialist';
+      await connection.query(
+        `INSERT INTO support_ticket_timeline (ticket_id, event_type, event_description, created_by_name)
+         VALUES (?, 'ASSIGNED', ?, 'System')`,
+        [ticketId, `Ticket auto-assigned to ${staffName} based on category.`]
+      );
+    }
 
     // Send Admin Notification
     await notificationService.createNotification(

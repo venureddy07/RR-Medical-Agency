@@ -81,7 +81,7 @@ try {
       total_amount DECIMAL(10, 2) NOT NULL,
       paid_amount DECIMAL(10, 2) DEFAULT 0.00,
       balance_amount DECIMAL(10, 2) NOT NULL,
-      status ENUM('Paid', 'Partially Paid', 'Unpaid', 'Overdue', 'Advance Paid', 'Cancelled') DEFAULT 'Unpaid',
+      status ENUM('Pending', 'Verification Pending', 'Paid', 'Partially Paid', 'Rejected', 'Overdue', 'Cancelled') DEFAULT 'Pending',
       payment_extension_requested TINYINT(1) DEFAULT 0,
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -131,6 +131,75 @@ try {
 
   console.log('Payments and ledger tables checked/created.');
 
+  // Add status and attachment columns to payments
+  const [payCols] = await connection.query("SHOW COLUMNS FROM payments");
+  const payColNames = payCols.map(c => c.Field);
+  if (!payColNames.includes('status')) {
+    await connection.query("ALTER TABLE payments ADD COLUMN status ENUM('Verification Pending', 'Approved', 'Rejected') DEFAULT 'Approved'");
+  }
+  if (!payColNames.includes('attachment_path')) {
+    await connection.query("ALTER TABLE payments ADD COLUMN attachment_path VARCHAR(255) DEFAULT NULL");
+  }
+  if (!payColNames.includes('verified_by_name')) {
+    await connection.query("ALTER TABLE payments ADD COLUMN verified_by_name VARCHAR(150) DEFAULT NULL");
+  }
+  if (!payColNames.includes('rejection_reason')) {
+    await connection.query("ALTER TABLE payments ADD COLUMN rejection_reason TEXT DEFAULT NULL");
+  }
+
+  // Adjust invoices status enum and migrate Unpaid to Pending safely
+  await connection.query("ALTER TABLE invoices MODIFY COLUMN status VARCHAR(50)");
+  await connection.query("UPDATE invoices SET status = 'Pending' WHERE status = 'Unpaid'");
+  await connection.query("ALTER TABLE invoices MODIFY COLUMN status ENUM('Pending', 'Verification Pending', 'Paid', 'Partially Paid', 'Rejected', 'Overdue', 'Cancelled') DEFAULT 'Pending'");
+
+  // Adjust users role enum to support ACCOUNTS_MANAGER
+  const [userCols] = await connection.query("SHOW COLUMNS FROM users");
+  const roleCol = userCols.find(c => c.Field === 'role');
+  if (roleCol && !roleCol.Type.includes('ACCOUNTS_MANAGER')) {
+    await connection.query("ALTER TABLE users MODIFY COLUMN role VARCHAR(50)");
+    await connection.query("ALTER TABLE users MODIFY COLUMN role ENUM('SUPER_ADMIN','ADMIN','INVENTORY_MANAGER','ORDER_MANAGER','DELIVERY_MANAGER','ACCOUNTS_MANAGER','USER') NOT NULL");
+  }
+
+  // Adjust staff staff_role enum to support ACCOUNTS_MANAGER
+  const [staffColsList] = await connection.query("SHOW COLUMNS FROM staff");
+  const staffRoleCol = staffColsList.find(c => c.Field === 'staff_role');
+  if (staffRoleCol && !staffRoleCol.Type.includes('ACCOUNTS_MANAGER')) {
+    await connection.query("ALTER TABLE staff MODIFY COLUMN staff_role VARCHAR(50)");
+    await connection.query("ALTER TABLE staff MODIFY COLUMN staff_role ENUM('SUPER_ADMIN','ADMIN','INVENTORY_MANAGER','ORDER_MANAGER','DELIVERY_MANAGER','ACCOUNTS_MANAGER') NOT NULL");
+  }
+
+  // Seed ACCOUNTS_MANAGER staff user if not exists
+  const [existingAccts] = await connection.query(
+    "SELECT user_id FROM users WHERE email = ?",
+    ["accounts@rrmedicals.in"]
+  );
+  if (existingAccts.length === 0) {
+    console.log("Seeding ACCOUNTS_MANAGER account...");
+    const salt = await bcrypt.genSalt(10);
+    const hash = await bcrypt.hash('Accounts@123', salt);
+    
+    const [staffCheck] = await connection.query("SELECT staff_id FROM staff WHERE staff_id = 10");
+    let targetStaffId = 10;
+    if (staffCheck.length > 0) {
+      const [maxStaffRow] = await connection.query("SELECT MAX(staff_id) + 1 as nextId FROM staff");
+      targetStaffId = maxStaffRow[0].nextId;
+    }
+    
+    const [userResult] = await connection.query(
+      `INSERT INTO users (business_id, email, password_hash, role, account_status, email_verified)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      ['STAFF010', 'accounts@rrmedicals.in', hash, 'ACCOUNTS_MANAGER', 'ACTIVE', 1]
+    );
+    const userId = userResult.insertId;
+
+    await connection.query(
+      `INSERT INTO staff (staff_id, user_id, staff_name, phone, staff_role, status, admin_authority)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [targetStaffId, userId, 'Accounts Manager', '9999999999', 'ACCOUNTS_MANAGER', 'ACTIVE', 0]
+    );
+    console.log("ACCOUNTS_MANAGER seeded successfully.");
+  }
+
   // Backfill existing orders with invoices
   const [orders] = await connection.query("SELECT * FROM orders");
   for (const order of orders) {
@@ -141,19 +210,19 @@ try {
       const dueDate = new Date(new Date(invDate).getTime() + 15 * 24 * 60 * 60 * 1000);
       
       let paidAmt = 0.00;
-      let status = 'Unpaid';
+      let status = 'Pending';
       
       if (order.status === 'DELIVERED') {
         if (order.order_id % 4 !== 0) {
           paidAmt = order.total_amount;
           status = 'Paid';
         } else {
-          status = new Date() > dueDate ? 'Overdue' : 'Unpaid';
+          status = new Date() > dueDate ? 'Overdue' : 'Pending';
         }
       } else if (order.status === 'CANCELLED' || order.status === 'REJECTED') {
         status = 'Cancelled';
       } else {
-        status = new Date() > dueDate ? 'Overdue' : 'Unpaid';
+        status = new Date() > dueDate ? 'Overdue' : 'Pending';
       }
 
       const balanceAmt = parseFloat(order.total_amount) - paidAmt;

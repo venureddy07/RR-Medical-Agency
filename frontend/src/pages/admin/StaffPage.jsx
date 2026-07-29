@@ -71,7 +71,7 @@ export const StaffPage = () => {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [editForm, setEditForm] = useState({
-    name: '', email: '', phone: '', address: '', department: '', profilePhoto: '', role: '', secondaryRole: '', status: '', staffId: ''
+    name: '', email: '', phone: '', address: '', department: '', profilePhoto: '', role: '', secondaryRole: '', status: '', staffId: '', staffSuffix: ''
   });
   const [isUpdating, setIsUpdating] = useState(false);
 
@@ -83,7 +83,7 @@ export const StaffPage = () => {
   // Add staff modal state
   const [addOpen, setAddOpen] = useState(false);
   const [staffForm, setStaffForm] = useState({
-    name: '', email: '', password: '', role: 'ORDER_MANAGER', secondaryRole: '', phone: '', staffId: '', address: '', department: '', profilePhoto: ''
+    name: '', email: '', password: '', role: 'ORDER_MANAGER', secondaryRole: '', phone: '', staffId: '', staffSuffix: '', address: '', department: '', profilePhoto: ''
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
@@ -149,7 +149,13 @@ export const StaffPage = () => {
         throw new Error('Duplicate roles are not allowed.');
       }
 
-      const isStaffRole = ['ORDER_MANAGER', 'INVENTORY_MANAGER', 'DELIVERY_MANAGER'].includes(staffForm.role);
+      const isStaffRole = ['ORDER_MANAGER', 'INVENTORY_MANAGER', 'DELIVERY_MANAGER', 'ACCOUNTS_MANAGER'].includes(staffForm.role);
+      const prefix = staffForm.role === 'ACCOUNTS_MANAGER' ? 'AM' :
+                     staffForm.role === 'DELIVERY_MANAGER' ? 'DM' :
+                     staffForm.role === 'INVENTORY_MANAGER' ? 'IM' :
+                     staffForm.role === 'ORDER_MANAGER' ? 'OM' : '';
+      const finalStaffId = isStaffRole ? `${prefix}${staffForm.staffSuffix || ''}` : undefined;
+
       const staffData = {
         staffName: staffForm.name,
         email: staffForm.email,
@@ -157,7 +163,7 @@ export const StaffPage = () => {
         role: staffForm.role,
         secondaryRole: cleanSecRole,
         phone: staffForm.phone,
-        staffId: isStaffRole ? staffForm.staffId : undefined,
+        staffId: finalStaffId,
         address: staffForm.address || undefined,
         department: staffForm.department || undefined,
         profilePhoto: staffForm.profilePhoto || undefined
@@ -174,6 +180,7 @@ export const StaffPage = () => {
         secondaryRole: '',
         phone: '',
         staffId: '',
+        staffSuffix: '',
         address: '',
         department: '',
         profilePhoto: ''
@@ -252,6 +259,12 @@ export const StaffPage = () => {
   };
 
   const handleStartEdit = () => {
+    let suffix = '';
+    if (selectedStaff.business_id) {
+      const match = selectedStaff.business_id.match(/^(AM|DM|IM|OM)(\d+)$/);
+      suffix = match ? match[2] : selectedStaff.business_id;
+    }
+
     setEditForm({
       name: selectedStaff.staff_name,
       email: selectedStaff.email,
@@ -262,7 +275,8 @@ export const StaffPage = () => {
       role: selectedStaff.staff_role,
       secondaryRole: selectedStaff.secondary_role || '',
       status: selectedStaff.status,
-      staffId: selectedStaff.business_id
+      staffId: selectedStaff.business_id,
+      staffSuffix: suffix
     });
     setIsEditing(true);
   };
@@ -287,6 +301,14 @@ export const StaffPage = () => {
         throw new Error('Duplicate roles are not allowed.');
       }
 
+      const prefix = editForm.role === 'ACCOUNTS_MANAGER' ? 'AM' :
+                     editForm.role === 'DELIVERY_MANAGER' ? 'DM' :
+                     editForm.role === 'INVENTORY_MANAGER' ? 'IM' :
+                     editForm.role === 'ORDER_MANAGER' ? 'OM' : '';
+      const finalStaffId = allowedStaffRoles.includes(editForm.role)
+        ? `${prefix}${editForm.staffSuffix || ''}`
+        : undefined;
+
       const updateData = {
         staffName: editForm.name,
         email: editForm.email,
@@ -297,7 +319,7 @@ export const StaffPage = () => {
         role: editForm.role,
         secondaryRole: cleanSecRole,
         status: editForm.status,
-        staffId: editForm.staffId
+        staffId: finalStaffId
       };
 
       const response = await staffService.update(selectedStaff.staff_id, updateData);
@@ -315,7 +337,7 @@ export const StaffPage = () => {
         staff_role: editForm.role,
         secondary_role: cleanSecRole,
         status: editForm.status,
-        business_id: editForm.staffId,
+        business_id: finalStaffId,
         updated_at: new Date().toISOString()
       };
       
@@ -373,7 +395,7 @@ export const StaffPage = () => {
     if (role === 'SUPER_ADMIN') return 4;
     if (role === 'ADMIN') return 3;
     if (adminAuthority === 1) return 2;
-    if (['ORDER_MANAGER', 'INVENTORY_MANAGER', 'DELIVERY_MANAGER'].includes(role)) return 1;
+    if (['ORDER_MANAGER', 'INVENTORY_MANAGER', 'DELIVERY_MANAGER', 'ACCOUNTS_MANAGER'].includes(role)) return 1;
     return 0;
   };
 
@@ -394,7 +416,7 @@ export const StaffPage = () => {
       header: 'Staff ID', 
       accessor: 'business_id', 
       cell: (row) => {
-        const isStaff = ['ORDER_MANAGER', 'INVENTORY_MANAGER', 'DELIVERY_MANAGER'].includes(row.staff_role);
+        const isStaff = ['ORDER_MANAGER', 'INVENTORY_MANAGER', 'DELIVERY_MANAGER', 'ACCOUNTS_MANAGER'].includes(row.staff_role);
         return <span className="font-bold font-mono text-slate-800">{isStaff ? row.business_id : 'N/A'}</span>;
       }
     },
@@ -474,7 +496,7 @@ export const StaffPage = () => {
     }
   ];
 
-  const allowedStaffRoles = ['ORDER_MANAGER', 'INVENTORY_MANAGER', 'DELIVERY_MANAGER'];
+  const allowedStaffRoles = ['ORDER_MANAGER', 'INVENTORY_MANAGER', 'DELIVERY_MANAGER', 'ACCOUNTS_MANAGER'];
 
   return (
     <div className="space-y-6 animate-slideup">
@@ -642,10 +664,11 @@ export const StaffPage = () => {
                 onChange={(e) => setStaffForm({ ...staffForm, role: e.target.value })}
                 className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-brand-accent bg-slate-50 font-medium"
               >
-                <option value="ORDER_MANAGER">ORDER MANAGER</option>
-                <option value="INVENTORY_MANAGER">INVENTORY MANAGER</option>
-                <option value="DELIVERY_MANAGER">DELIVERY MANAGER</option>
                 <option value="ADMIN">ADMIN</option>
+                <option value="ACCOUNTS_MANAGER">ACCOUNTS MANAGER</option>
+                <option value="INVENTORY_MANAGER">INVENTORY MANAGER</option>
+                <option value="ORDER_MANAGER">ORDER MANAGER</option>
+                <option value="DELIVERY_MANAGER">DELIVERY MANAGER</option>
               </select>
             </div>
             <div>
@@ -665,20 +688,28 @@ export const StaffPage = () => {
 
             {allowedStaffRoles.includes(staffForm.role) && (
               <div className="col-span-2">
-                <label className="block mb-1 text-slate-500">Staff ID (Manual)</label>
-                <input
-                  type="text"
-                  required
-                  placeholder={
-                    staffForm.role === 'ORDER_MANAGER' ? 'e.g. OM1001' :
-                    staffForm.role === 'INVENTORY_MANAGER' ? 'e.g. IM1001' : 'e.g. DM1001'
-                  }
-                  value={staffForm.staffId || ''}
-                  onChange={(e) => setStaffForm({ ...staffForm, staffId: e.target.value })}
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-brand-accent bg-slate-50 font-medium"
-                />
+                <label className="block mb-1 text-slate-500 font-semibold text-xs">Staff ID</label>
+                <div className="flex items-center">
+                  <span className="bg-slate-200 border border-slate-300 border-r-0 rounded-l-lg px-3 py-2 text-xs font-bold text-slate-650 select-none">
+                    {staffForm.role === 'ACCOUNTS_MANAGER' ? 'AM' :
+                     staffForm.role === 'DELIVERY_MANAGER' ? 'DM' :
+                     staffForm.role === 'INVENTORY_MANAGER' ? 'IM' : 'OM'}
+                  </span>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Enter numeric ID suffix (e.g. 1001)"
+                    value={staffForm.staffSuffix || ''}
+                    onChange={(e) => {
+                      const val = e.target.value.replace(/\D/g, '');
+                      setStaffForm({ ...staffForm, staffSuffix: val });
+                    }}
+                    className="w-full border border-slate-300 rounded-r-lg px-3 py-2 text-xs focus:ring-1 focus:ring-brand-accent bg-slate-50 font-medium font-mono"
+                  />
+                </div>
               </div>
             )}
+
           </div>
 
           <div className="flex justify-end gap-3 border-t border-slate-100 pt-4 mt-6">
@@ -868,11 +899,11 @@ export const StaffPage = () => {
                       onChange={(e) => setEditForm({ ...editForm, role: e.target.value })}
                       className="w-full border border-slate-350 rounded-lg px-2 py-1.5 text-xs bg-white text-slate-800"
                     >
-                      <option value="ORDER_MANAGER">ORDER MANAGER</option>
-                      <option value="INVENTORY_MANAGER">INVENTORY_MANAGER</option>
-                      <option value="DELIVERY_MANAGER">DELIVERY_MANAGER</option>
                       <option value="ADMIN">ADMIN</option>
-                      {user?.role === 'SUPER_ADMIN' && <option value="SUPER_ADMIN">SUPER ADMIN</option>}
+                      <option value="ACCOUNTS_MANAGER">ACCOUNTS MANAGER</option>
+                      <option value="INVENTORY_MANAGER">INVENTORY MANAGER</option>
+                      <option value="ORDER_MANAGER">ORDER MANAGER</option>
+                      <option value="DELIVERY_MANAGER">DELIVERY MANAGER</option>
                     </select>
                   </div>
                   <div>
@@ -893,14 +924,24 @@ export const StaffPage = () => {
                   {/* Staff ID */}
                   {allowedStaffRoles.includes(editForm.role) && (
                     <div>
-                      <label className="block mb-1 text-slate-400">Staff ID (Manual)</label>
-                      <input
-                        type="text"
-                        required
-                        value={editForm.staffId}
-                        onChange={(e) => setEditForm({ ...editForm, staffId: e.target.value })}
-                        className="w-full border border-slate-350 rounded-lg px-2 py-1.5 text-xs bg-white text-slate-800 font-mono"
-                      />
+                      <label className="block mb-1 text-slate-400 font-semibold text-[10px]">Staff ID</label>
+                      <div className="flex items-center">
+                        <span className="bg-slate-100 border border-slate-350 border-r-0 rounded-l-lg px-2.5 py-1.5 text-xs font-bold text-slate-550 select-none font-mono">
+                          {editForm.role === 'ACCOUNTS_MANAGER' ? 'AM' :
+                           editForm.role === 'DELIVERY_MANAGER' ? 'DM' :
+                           editForm.role === 'INVENTORY_MANAGER' ? 'IM' : 'OM'}
+                        </span>
+                        <input
+                          type="text"
+                          required
+                          value={editForm.staffSuffix || ''}
+                          onChange={(e) => {
+                            const val = e.target.value.replace(/\D/g, '');
+                            setEditForm({ ...editForm, staffSuffix: val });
+                          }}
+                          className="w-full border border-slate-350 rounded-r-lg px-2 py-1.5 text-xs bg-white text-slate-800 font-mono"
+                        />
+                      </div>
                     </div>
                   )}
 

@@ -3,9 +3,11 @@ import { useNavigate, Link } from 'react-router-dom';
 import { useTheme } from '../../context/ThemeContext.jsx';
 import { 
   Boxes, ClipboardList, TrendingUp, AlertTriangle, 
-  Users, ShoppingBag, ShieldCheck, ChevronRight, MessageSquare 
+  Users, ShoppingBag, ShieldCheck, ChevronRight, MessageSquare,
+  CreditCard, FileText, CheckCircle2, Clock, Ban, DollarSign, Calendar, Landmark
 } from 'lucide-react';
 import supportService from '../../services/supportService.js';
+import paymentService from '../../services/paymentService.js';
 import { 
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
   PieChart, Pie, Cell,
@@ -26,6 +28,24 @@ export const AdminDashboard = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { theme } = useTheme();
+
+  // Accounts Manager Dashboard States
+  const [acctsStats, setAcctsStats] = useState({
+    todayPaid: 0,
+    pendingVerifications: 0,
+    partiallyPaid: 0,
+    outstandingAmount: 0,
+    overdueCount: 0,
+    paymentTickets: 0
+  });
+  const [acctsDailyTrend, setAcctsDailyTrend] = useState([]);
+  const [acctsMonthlyTrend, setAcctsMonthlyTrend] = useState([]);
+  const [acctsStatusDist, setAcctsStatusDist] = useState([]);
+  const [latestPayments, setLatestPayments] = useState([]);
+  const [pendingVerifications, setPendingVerifications] = useState([]);
+  const [recentInvoices, setRecentInvoices] = useState([]);
+  const [billingQueries, setBillingQueries] = useState([]);
+  const [failedPaymentsCount, setFailedPaymentsCount] = useState(0);
   const [stats, setStats] = useState({
     totalMedicines: 0,
     pendingOrders: 0,
@@ -61,6 +81,71 @@ export const AdminDashboard = () => {
       try {
         setIsLoading(true);
         
+        if (user?.role === 'ACCOUNTS_MANAGER') {
+          const payReport = await paymentService.getReports();
+          const pendingList = await paymentService.getPendingVerifications();
+          const invoicesList = await paymentService.getInvoices();
+          const ticketsList = await supportService.getTickets();
+          
+          const billingTickets = ticketsList.filter(t => 
+            ['Payment Failed', 'Payment Pending', 'Invoice Issue', 'Refund', 'Credit Note', 'Billing Query', 'Payment', 'Account Issue'].includes(t.category)
+          );
+
+          const statusCounts = {
+            Pending: invoicesList.filter(i => i.status === 'Pending').length,
+            'Verification Pending': invoicesList.filter(i => i.status === 'Verification Pending').length,
+            Paid: invoicesList.filter(i => i.status === 'Paid').length,
+            'Partially Paid': invoicesList.filter(i => i.status === 'Partially Paid').length,
+            Rejected: invoicesList.filter(i => i.status === 'Rejected').length,
+            Overdue: invoicesList.filter(i => i.status === 'Overdue').length,
+            Cancelled: invoicesList.filter(i => i.status === 'Cancelled').length
+          };
+          
+          const statusDist = [
+            { name: 'Pending', value: statusCounts.Pending, color: '#F59E0B' },
+            { name: 'Verification Pending', value: statusCounts['Verification Pending'], color: '#EA580C' },
+            { name: 'Paid', value: statusCounts.Paid, color: '#10B981' },
+            { name: 'Partially Paid', value: statusCounts['Partially Paid'], color: '#6366F1' },
+            { name: 'Rejected', value: statusCounts.Rejected, color: '#EF4444' },
+            { name: 'Overdue', value: statusCounts.Overdue, color: '#DC2626' },
+            { name: 'Cancelled', value: statusCounts.Cancelled, color: '#64748B' }
+          ];
+
+          setAcctsStats({
+            todayPaid: payReport.summary?.todayCollection || 0,
+            pendingVerifications: pendingList.length,
+            partiallyPaid: payReport.summary?.partiallyPaidCount || 0,
+            outstandingAmount: payReport.summary?.outstandingAmount || 0,
+            overdueCount: payReport.summary?.overdueCount || 0,
+            paymentTickets: billingTickets.length
+          });
+
+          const dailyTrend = (payReport.dailyReport || []).slice(0, 15).reverse().map(d => ({
+            name: new Date(d.date).toLocaleDateString([], { month: 'short', day: 'numeric' }),
+            Amount: parseFloat(d.amount)
+          }));
+          setAcctsDailyTrend(dailyTrend);
+
+          const monthlyTrend = (payReport.monthlyReport || []).slice(0, 12).reverse().map(m => ({
+            name: m.month,
+            Amount: parseFloat(m.amount)
+          }));
+          setAcctsMonthlyTrend(monthlyTrend);
+          setAcctsStatusDist(statusDist);
+
+          const processedInvs = invoicesList.filter(i => parseFloat(i.paid_amount) > 0);
+          setLatestPayments(processedInvs.slice(0, 5));
+          setPendingVerifications(pendingList.slice(0, 5));
+          setRecentInvoices(invoicesList.slice(0, 5));
+          setBillingQueries(billingTickets.slice(0, 5));
+
+          const rejectedPayments = invoicesList.filter(i => i.status === 'Rejected').length;
+          setFailedPaymentsCount(rejectedPayments);
+          
+          setIsLoading(false);
+          return;
+        }
+
         // Fetch low stock list
         const lowStock = await inventoryService.getLowStock();
         setLowStockList(lowStock.slice(0, 5));
@@ -149,6 +234,250 @@ export const AdminDashboard = () => {
     };
     fetchDashboardData();
   }, []);
+
+  if (user?.role === 'ACCOUNTS_MANAGER') {
+    return (
+      <div className="space-y-8 animate-slideup text-slate-800 dark:text-slate-200">
+        {/* Title */}
+        <div>
+          <h1 className="text-2xl font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
+            <Landmark className="h-6 w-6 text-brand-blue" />
+            Billing & Collections Command Center
+          </h1>
+          <p className="text-xs text-slate-500">Overview of invoices clearance, B2B outstanding balances, and receipt verification queues.</p>
+        </div>
+
+        {/* KPI Cards Grid */}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4">
+          {[
+            { name: 'Total Payments Today', val: formatCurrency(acctsStats.todayPaid), icon: DollarSign, color: 'text-emerald-600 bg-emerald-105', link: '/admin/payments' },
+            { name: 'Pending Payments', val: `${acctsStats.pendingVerifications} Claims`, icon: Clock, color: 'text-orange-600 bg-orange-105', link: '/admin/payments?tab=pending_verifications' },
+            { name: 'Partially Paid Orders', val: `${acctsStats.partiallyPaid} Invs`, icon: CreditCard, color: 'text-indigo-650 bg-indigo-105', link: '/admin/payments' },
+            { name: 'Outstanding Amount', val: formatCurrency(acctsStats.outstandingAmount), icon: TrendingUp, color: 'text-rose-650 bg-rose-105', link: '/admin/payments' },
+            { name: 'Overdue Invoices', val: `${acctsStats.overdueCount} Invs`, icon: AlertTriangle, color: 'text-red-655 bg-red-105', link: '/admin/payments' },
+            { name: 'Payment Support Tickets', val: `${acctsStats.paymentTickets} Open`, icon: MessageSquare, color: 'text-blue-600 bg-blue-105', link: '/admin/support' }
+          ].map((card, idx) => {
+            const Icon = card.icon;
+            return (
+              <Card 
+                key={idx} 
+                onClick={() => navigate(card.link)}
+                className="flex flex-col justify-between p-4 bg-white border border-slate-100 hover:shadow-md transition-all cursor-pointer"
+              >
+                <div className="flex items-center justify-between">
+                  <div className={`h-8 w-8 rounded-lg flex items-center justify-center ${card.color}`}>
+                    <Icon className="h-4.5 w-4.5" />
+                  </div>
+                  <ChevronRight className="h-3.5 w-3.5 text-slate-300" />
+                </div>
+                <div className="mt-4">
+                  <p className="text-lg font-bold text-slate-800 dark:text-slate-100 truncate">{card.val}</p>
+                  <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{card.name}</p>
+                </div>
+              </Card>
+            );
+          })}
+        </div>
+
+        {/* Charts & Distribution Section */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          {/* Daily Collections Chart */}
+          <Card className="lg:col-span-2 space-y-4 bg-white border border-slate-200 p-5">
+            <div className="flex justify-between items-center border-b border-slate-100 pb-3">
+              <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100">Daily collections statement</h3>
+              <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Latest 15 days</span>
+            </div>
+            <div className="h-72 w-full text-xs">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={acctsDailyTrend}>
+                  <CartesianGrid stroke={theme === 'dark' ? '#334155' : '#E2E8F0'} strokeDasharray="3 3" vertical={false} />
+                  <XAxis dataKey="name" stroke={theme === 'dark' ? '#CBD5E1' : '#94A3B8'} />
+                  <YAxis stroke={theme === 'dark' ? '#CBD5E1' : '#94A3B8'} />
+                  <Tooltip formatter={(value) => formatCurrency(value)} />
+                  <Bar dataKey="Amount" fill="#10B981" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </Card>
+
+          {/* Payment Status Distribution Chart */}
+          <Card className="space-y-4 bg-white border border-slate-200 p-5">
+            <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100 border-b border-slate-100 pb-3">Payment status Distribution</h3>
+            <div className="h-64 w-full flex items-center justify-center text-xs">
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={acctsStatusDist}
+                    cx="50%"
+                    cy="50%"
+                    innerRadius={60}
+                    outerRadius={80}
+                    paddingAngle={3}
+                    dataKey="value"
+                  >
+                    {acctsStatusDist.map((entry, index) => (
+                      <Cell key={`cell-${index}`} fill={entry.color} />
+                    ))}
+                  </Pie>
+                  <Tooltip />
+                  <Legend layout="horizontal" align="center" verticalAlign="bottom" iconSize={8} iconType="circle" />
+                </PieChart>
+              </ResponsiveContainer>
+            </div>
+          </Card>
+        </div>
+
+        {/* Monthly Revenue Trend */}
+        <Card className="bg-white border border-slate-200 p-5 space-y-4">
+          <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100 border-b border-slate-100 pb-3">Monthly Collections Statement</h3>
+          <div className="h-64 w-full text-xs">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={acctsMonthlyTrend}>
+                <CartesianGrid stroke={theme === 'dark' ? '#334155' : '#E2E8F0'} strokeDasharray="3 3" vertical={false} />
+                <XAxis dataKey="name" stroke={theme === 'dark' ? '#CBD5E1' : '#94A3B8'} />
+                <YAxis stroke={theme === 'dark' ? '#CBD5E1' : '#94A3B8'} />
+                <Tooltip formatter={(value) => formatCurrency(value)} />
+                <Line type="monotone" dataKey="Amount" stroke="#4F46E5" strokeWidth={3} dot={{ r: 4 }} activeDot={{ r: 6 }} />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+
+        {/* Detailed Grid: Latest Payments, Pending Claims, Recent Invoices, Alerts */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          
+          {/* Latest Payments */}
+          <Card className="bg-white border border-slate-200 p-5 space-y-4">
+            <div className="flex justify-between items-center border-b border-slate-100 pb-2">
+              <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100">Latest settled Payments</h3>
+              <Link to="/admin/payments" className="text-[10px] font-bold text-brand-blue hover:underline">View All</Link>
+            </div>
+            <div className="divide-y divide-slate-100 text-xs">
+              {latestPayments.length === 0 ? (
+                <p className="text-center text-slate-400 py-10">No payments logged yet.</p>
+              ) : (
+                latestPayments.map(p => (
+                  <div key={p.invoice_id} className="py-2.5 flex justify-between items-center">
+                    <div>
+                      <p className="font-bold text-slate-800 dark:text-slate-100">{p.business_name}</p>
+                      <p className="text-[10px] text-slate-400 font-mono">{p.invoice_number}</p>
+                    </div>
+                    <div className="text-right">
+                      <span className="font-bold text-emerald-600 block">+{formatCurrency(parseFloat(p.paid_amount))}</span>
+                      <span className="text-[9px] text-slate-400 font-semibold">{formatDate(p.updated_at)}</span>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </Card>
+
+          {/* Pending Verification Claims */}
+          <Card className="bg-white border border-slate-200 p-5 space-y-4">
+            <div className="flex justify-between items-center border-b border-slate-100 pb-2">
+              <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100">Pending audits</h3>
+              <Link to="/admin/payments?tab=pending_verifications" className="text-[10px] font-bold text-brand-blue hover:underline">Verify Inbox</Link>
+            </div>
+            <div className="divide-y divide-slate-100 text-xs">
+              {pendingVerifications.length === 0 ? (
+                <p className="text-center text-slate-450 py-10">All verifications are up to date! 🌿</p>
+              ) : (
+                pendingVerifications.map(v => (
+                  <div key={v.payment_id} className="py-2.5 flex justify-between items-center">
+                    <div>
+                      <p className="font-bold text-slate-800 dark:text-slate-100">{v.business_name}</p>
+                      <p className="text-[10px] text-slate-400 font-mono">UTR: {v.transaction_reference}</p>
+                    </div>
+                    <div className="text-right">
+                      <span className="font-bold text-slate-850 block">{formatCurrency(parseFloat(v.amount))}</span>
+                      <button 
+                        onClick={() => navigate('/admin/payments?tab=pending_verifications')}
+                        className="px-2 py-0.5 bg-brand-blue text-white rounded text-[10px] font-bold mt-0.5 shadow-sm"
+                      >
+                        Audit
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </Card>
+
+          {/* Recent Support Tickets & Alerts */}
+          <Card className="bg-white border border-slate-200 p-5 space-y-4">
+            <div className="flex justify-between items-center border-b border-slate-100 pb-2">
+              <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100">Recent Customer Billing Queries</h3>
+              <Link to="/admin/support" className="text-[10px] font-bold text-brand-blue hover:underline">Support Helpdesk</Link>
+            </div>
+            <div className="divide-y divide-slate-100 text-xs">
+              {billingQueries.length === 0 ? (
+                <p className="text-center text-slate-400 py-10">No billing support queries logged.</p>
+              ) : (
+                billingQueries.map(q => (
+                  <div key={q.ticket_id} className="py-2.5 flex flex-col gap-1">
+                    <div className="flex justify-between items-center">
+                      <span className="font-bold text-slate-800 dark:text-slate-100 truncate max-w-[120px]">{q.business_name}</span>
+                      <span className="text-[9px] font-mono text-slate-455">{q.ticket_number}</span>
+                    </div>
+                    <p className="text-[10px] text-slate-500 font-medium truncate">{q.subject}</p>
+                    <div className="flex justify-between items-center mt-1">
+                      <span className="text-[9px] text-slate-400 font-bold">{q.priority}</span>
+                      <StatusBadge status={q.status} />
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </Card>
+        </div>
+
+        {/* Operational Alerts Section */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 bg-slate-50 dark:bg-slate-900 border border-slate-200 p-5 rounded-2xl">
+          <div className="space-y-3">
+            <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider">Accounting Pending Alerts</h3>
+            <div className="space-y-2">
+              {acctsStats.pendingVerifications > 0 && (
+                <div className="bg-orange-50 border border-orange-200 p-3 rounded-xl flex items-center gap-2.5 text-xs text-orange-800">
+                  <Clock className="h-4 w-4 text-orange-600 shrink-0" />
+                  <span>You have <strong>{acctsStats.pendingVerifications}</strong> pending payment claim approvals awaiting audit in the verification queue.</span>
+                </div>
+              )}
+              {failedPaymentsCount > 0 && (
+                <div className="bg-red-50 border border-red-200 p-3 rounded-xl flex items-center gap-2.5 text-xs text-red-800">
+                  <Ban className="h-4 w-4 text-red-650 shrink-0" />
+                  <span>There are <strong>{failedPaymentsCount}</strong> failed/rejected transaction logs recorded in the ledger history.</span>
+                </div>
+              )}
+              {acctsStats.pendingVerifications === 0 && failedPaymentsCount === 0 && (
+                <p className="text-xs text-slate-400 italic">No critical pending action alerts.</p>
+              )}
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider">Overdue & Billing Queries Alerts</h3>
+            <div className="space-y-2">
+              {acctsStats.overdueCount > 0 && (
+                <div className="bg-rose-50 border border-rose-200 p-3 rounded-xl flex items-center gap-2.5 text-xs text-rose-800">
+                  <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0" />
+                  <span>We detected <strong>{acctsStats.overdueCount}</strong> overdue invoices that have passed their 15-day grace period.</span>
+                </div>
+              )}
+              {acctsStats.paymentTickets > 0 && (
+                <div className="bg-blue-50 border border-blue-200 p-3 rounded-xl flex items-center gap-2.5 text-xs text-blue-800">
+                  <MessageSquare className="h-4 w-4 text-blue-600 shrink-0" />
+                  <span>There are <strong>{acctsStats.paymentTickets}</strong> active customer billing support tickets assigned to you.</span>
+                </div>
+              )}
+              {acctsStats.overdueCount === 0 && acctsStats.paymentTickets === 0 && (
+                <p className="text-xs text-slate-400 italic">No late bill alert warnings.</p>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-8 animate-slideup">
