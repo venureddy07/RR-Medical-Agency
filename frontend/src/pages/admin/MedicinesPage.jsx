@@ -60,7 +60,6 @@ export const MedicinesPage = () => {
     ) },
     { header: 'Category', accessor: 'category', cell: (row) => <span className="text-xs text-slate-500">{row.category}</span> },
     { header: 'Wholesale Price', accessor: 'wholesale_price', cell: (row) => <span className="font-semibold text-brand-accent">{formatCurrency(row.wholesale_price)}</span> },
-    { header: 'Min Order Qty', accessor: 'minimum_order_quantity', cell: (row) => <span className="font-semibold text-slate-500">{row.minimum_order_quantity} Packs</span> },
     { header: 'Warehouse Stock', accessor: 'total_stock', cell: (row) => <span className={`font-bold ${row.total_stock <= row.minimum_stock_level ? 'text-danger' : 'text-slate-700'}`}>{row.total_stock} Packs</span> },
     { header: 'Status', accessor: 'status', cell: (row) => <StatusBadge status={row.status} /> },
     { 

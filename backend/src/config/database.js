@@ -69,6 +69,134 @@ try {
   
   console.log('staff table updated with Delegated Admin columns.');
 
+  // Create invoices table if not exists
+  await connection.query(`
+    CREATE TABLE IF NOT EXISTS invoices (
+      invoice_id INT AUTO_INCREMENT PRIMARY KEY,
+      invoice_number VARCHAR(50) UNIQUE NOT NULL,
+      order_id INT NOT NULL,
+      customer_id INT NOT NULL,
+      invoice_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      due_date TIMESTAMP NOT NULL,
+      total_amount DECIMAL(10, 2) NOT NULL,
+      paid_amount DECIMAL(10, 2) DEFAULT 0.00,
+      balance_amount DECIMAL(10, 2) NOT NULL,
+      status ENUM('Paid', 'Partially Paid', 'Unpaid', 'Overdue', 'Advance Paid', 'Cancelled') DEFAULT 'Unpaid',
+      payment_extension_requested TINYINT(1) DEFAULT 0,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      FOREIGN KEY (order_id) REFERENCES orders(order_id) ON DELETE CASCADE,
+      FOREIGN KEY (customer_id) REFERENCES customers(customer_id) ON DELETE CASCADE
+    )
+  `);
+
+  // Create payments table if not exists
+  await connection.query(`
+    CREATE TABLE IF NOT EXISTS payments (
+      payment_id INT AUTO_INCREMENT PRIMARY KEY,
+      invoice_id INT DEFAULT NULL,
+      customer_id INT NOT NULL,
+      amount DECIMAL(10, 2) NOT NULL,
+      payment_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      payment_method VARCHAR(50) NOT NULL,
+      transaction_reference VARCHAR(100) DEFAULT NULL,
+      notes TEXT DEFAULT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (invoice_id) REFERENCES invoices(invoice_id) ON DELETE SET NULL,
+      FOREIGN KEY (customer_id) REFERENCES customers(customer_id) ON DELETE CASCADE
+    )
+  `);
+
+  // Create customer_ledger table if not exists
+  await connection.query(`
+    CREATE TABLE IF NOT EXISTS customer_ledger (
+      ledger_id INT AUTO_INCREMENT PRIMARY KEY,
+      customer_id INT NOT NULL,
+      date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      description VARCHAR(255) NOT NULL,
+      debit DECIMAL(10, 2) DEFAULT 0.00,
+      credit DECIMAL(10, 2) DEFAULT 0.00,
+      balance DECIMAL(10, 2) NOT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (customer_id) REFERENCES customers(customer_id) ON DELETE CASCADE
+    )
+  `);
+
+  // Add credit_limit column to customers table if not exists
+  const [custCols] = await connection.query("SHOW COLUMNS FROM customers");
+  const custColNames = custCols.map(c => c.Field);
+  if (!custColNames.includes('credit_limit')) {
+    await connection.query("ALTER TABLE customers ADD COLUMN credit_limit DECIMAL(10, 2) NOT NULL DEFAULT 200000.00");
+  }
+
+  console.log('Payments and ledger tables checked/created.');
+
+  // Backfill existing orders with invoices
+  const [orders] = await connection.query("SELECT * FROM orders");
+  for (const order of orders) {
+    const [invRows] = await connection.query("SELECT invoice_id FROM invoices WHERE order_id = ?", [order.order_id]);
+    if (invRows.length === 0) {
+      const invNumber = `INV-${String(order.order_id).padStart(6, '0')}`;
+      const invDate = order.order_date || order.created_at;
+      const dueDate = new Date(new Date(invDate).getTime() + 15 * 24 * 60 * 60 * 1000);
+      
+      let paidAmt = 0.00;
+      let status = 'Unpaid';
+      
+      if (order.status === 'DELIVERED') {
+        if (order.order_id % 4 !== 0) {
+          paidAmt = order.total_amount;
+          status = 'Paid';
+        } else {
+          status = new Date() > dueDate ? 'Overdue' : 'Unpaid';
+        }
+      } else if (order.status === 'CANCELLED' || order.status === 'REJECTED') {
+        status = 'Cancelled';
+      } else {
+        status = new Date() > dueDate ? 'Overdue' : 'Unpaid';
+      }
+
+      const balanceAmt = parseFloat(order.total_amount) - paidAmt;
+
+      const [invResult] = await connection.query(
+        `INSERT INTO invoices (invoice_number, order_id, customer_id, invoice_date, due_date, total_amount, paid_amount, balance_amount, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [invNumber, order.order_id, order.customer_id, invDate, dueDate, order.total_amount, paidAmt, balanceAmt, status]
+      );
+      const invoiceId = invResult.insertId;
+
+      const [ledgerRows] = await connection.query(
+        "SELECT balance FROM customer_ledger WHERE customer_id = ? ORDER BY date DESC, ledger_id DESC LIMIT 1",
+        [order.customer_id]
+      );
+      let runningBalance = ledgerRows.length > 0 ? parseFloat(ledgerRows[0].balance) : 0.00;
+      
+      runningBalance += parseFloat(order.total_amount);
+      
+      await connection.query(
+        `INSERT INTO customer_ledger (customer_id, date, description, debit, credit, balance)
+         VALUES (?, ?, ?, ?, 0.00, ?)`,
+        [order.customer_id, invDate, `Invoice ${invNumber} for Order #${order.order_id}`, order.total_amount, runningBalance]
+      );
+
+      if (paidAmt > 0) {
+        const payDate = new Date(new Date(invDate).getTime() + 1 * 24 * 60 * 60 * 1000);
+        await connection.query(
+          `INSERT INTO payments (invoice_id, customer_id, amount, payment_date, payment_method, transaction_reference, notes)
+           VALUES (?, ?, ?, ?, 'Bank Transfer', ?, 'Auto-seeded payment for delivered order')`,
+          [invoiceId, order.customer_id, paidAmt, payDate, `TXN-${String(order.order_id).padStart(6, '0')}`]
+        );
+
+        runningBalance -= paidAmt;
+        await connection.query(
+          `INSERT INTO customer_ledger (customer_id, date, description, debit, credit, balance)
+           VALUES (?, ?, ?, 0.00, ?, ?)`,
+          [order.customer_id, payDate, `Payment received for Invoice ${invNumber}`, paidAmt, runningBalance]
+        );
+      }
+    }
+  }
+
   // Seed second SUPER_ADMIN account (ADMIN002) if it does not exist
   const [existingSuper] = await connection.query(
     "SELECT user_id FROM users WHERE email = ?",
@@ -117,7 +245,129 @@ try {
 
     console.log("Second SUPER_ADMIN account ADMIN002 seeded successfully.");
   }
-  
+
+  // Create support_tickets table if not exists
+  await connection.query(`
+    CREATE TABLE IF NOT EXISTS support_tickets (
+      ticket_id INT AUTO_INCREMENT PRIMARY KEY,
+      ticket_number VARCHAR(50) UNIQUE NOT NULL,
+      customer_id INT NOT NULL,
+      subject VARCHAR(255) NOT NULL,
+      category ENUM('Order Issue', 'Payment', 'Delivery', 'Product Availability', 'Damaged Medicine', 'Return / Replacement', 'Account Issue', 'Technical Support', 'Other') NOT NULL,
+      priority ENUM('Low', 'Medium', 'High', 'Urgent') NOT NULL,
+      status ENUM('Open', 'In Progress', 'Waiting for Customer', 'Resolved', 'Closed') DEFAULT 'Open',
+      assigned_staff_id INT DEFAULT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      FOREIGN KEY (customer_id) REFERENCES customers(customer_id) ON DELETE CASCADE,
+      FOREIGN KEY (assigned_staff_id) REFERENCES staff(staff_id) ON DELETE SET NULL
+    )
+  `);
+
+  // Create support_messages table if not exists
+  await connection.query(`
+    CREATE TABLE IF NOT EXISTS support_messages (
+      message_id INT AUTO_INCREMENT PRIMARY KEY,
+      ticket_id INT NOT NULL,
+      sender_type ENUM('CUSTOMER', 'ADMIN') NOT NULL,
+      sender_user_id INT NOT NULL,
+      message_text TEXT NOT NULL,
+      attachment_path VARCHAR(255) DEFAULT NULL,
+      status ENUM('sent', 'delivered', 'read') DEFAULT 'sent',
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (ticket_id) REFERENCES support_tickets(ticket_id) ON DELETE CASCADE,
+      FOREIGN KEY (sender_user_id) REFERENCES users(user_id) ON DELETE CASCADE
+    )
+  `);
+
+  // Create support_ticket_timeline table if not exists
+  await connection.query(`
+    CREATE TABLE IF NOT EXISTS support_ticket_timeline (
+      timeline_id INT AUTO_INCREMENT PRIMARY KEY,
+      ticket_id INT NOT NULL,
+      event_type VARCHAR(50) NOT NULL,
+      event_description VARCHAR(255) NOT NULL,
+      created_by_name VARCHAR(100) NOT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (ticket_id) REFERENCES support_tickets(ticket_id) ON DELETE CASCADE
+    )
+  `);
+
+  // Auto-close resolved tickets after 15 days of inactivity
+  const [autoCloseResult] = await connection.query(`
+    UPDATE support_tickets 
+    SET status = 'Closed', updated_at = CURRENT_TIMESTAMP
+    WHERE status = 'Resolved' 
+      AND updated_at < DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 15 DAY)
+  `);
+  if (autoCloseResult.affectedRows > 0) {
+    console.log(`Auto-closed ${autoCloseResult.affectedRows} inactive resolved tickets.`);
+  }
+
+  // Seed support center dummy tickets
+  const [custRows] = await connection.query("SELECT customer_id, business_name FROM customers LIMIT 1");
+  if (custRows.length > 0) {
+    const customerId = custRows[0].customer_id;
+    const customerName = custRows[0].business_name;
+    const [tktCheck] = await connection.query("SELECT ticket_id FROM support_tickets LIMIT 1");
+    if (tktCheck.length === 0) {
+      console.log("Seeding dummy support tickets...");
+      
+      // Ticket 1: Order Issue - Open
+      const tkt1No = `RR-2026-000001`;
+      const [res1] = await connection.query(
+        `INSERT INTO support_tickets (ticket_number, customer_id, subject, category, priority, status)
+         VALUES (?, ?, ?, 'Order Issue', 'High', 'Open')`,
+        [tkt1No, customerId, 'Delay in processing Order #12']
+      );
+      await connection.query(
+        `INSERT INTO support_messages (ticket_id, sender_type, sender_user_id, message_text, status)
+         VALUES (?, 'CUSTOMER', (SELECT user_id FROM customers WHERE customer_id = ?), ?, 'sent')`,
+        [res1.insertId, customerId, 'Hi, I placed Order #12 three days ago but the status is still showing as NEW. Can someone please look into this?']
+      );
+      await connection.query(
+        `INSERT INTO support_ticket_timeline (ticket_id, event_type, event_description, created_by_name)
+         VALUES (?, 'CREATED', 'Ticket created by customer.', ?)`,
+        [res1.insertId, customerName]
+      );
+
+      // Ticket 2: Product Availability - In Progress
+      const tkt2No = `RR-2026-000002`;
+      const [res2] = await connection.query(
+        `INSERT INTO support_tickets (ticket_number, customer_id, subject, category, priority, status, assigned_staff_id)
+         VALUES (?, ?, ?, 'Product Availability', 'Medium', 'In Progress', 2)`,
+        [tkt2No, customerId, 'Paracetamol bulk pack availability date', 2]
+      );
+      await connection.query(
+        `INSERT INTO support_messages (ticket_id, sender_type, sender_user_id, message_text, status)
+         VALUES (?, 'CUSTOMER', (SELECT user_id FROM customers WHERE customer_id = ?), ?, 'read')`,
+        [res2.insertId, customerId, 'We need to order 500 packs of Paracetamol 650mg but it is currently showing OUT OF STOCK. When is the next batch arriving?']
+      );
+      await connection.query(
+        `INSERT INTO support_messages (ticket_id, sender_type, sender_user_id, message_text, status)
+         VALUES (?, 'ADMIN', 1, ?, 'read')`,
+        [res2.insertId, 'Thank you for reaching out. We have assigned this to our Inventory Manager. Our next batch is undergoing quality analysis and should be available by Friday.']
+      );
+      await connection.query(
+        `INSERT INTO support_ticket_timeline (ticket_id, event_type, event_description, created_by_name)
+         VALUES (?, 'CREATED', 'Ticket created by customer.', ?)`,
+        [res2.insertId, customerName]
+      );
+      await connection.query(
+        `INSERT INTO support_ticket_timeline (ticket_id, event_type, event_description, created_by_name)
+         VALUES (?, 'ASSIGNED', 'Ticket assigned to Inventory Manager.', 'System')`,
+        [res2.insertId]
+      );
+      await connection.query(
+        `INSERT INTO support_ticket_timeline (ticket_id, event_type, event_description, created_by_name)
+         VALUES (?, 'REPLIED', 'Admin replied to query.', 'Admin 2')`,
+        [res2.insertId]
+      );
+      
+      console.log("Support tickets dummy seed completed.");
+    }
+  }
+
   connection.release();
 } catch (error) {
   console.error('Error connecting to the database:', error.message);

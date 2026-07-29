@@ -192,7 +192,6 @@ export const MedicineCatalogue = () => {
                 <p className="text-xs text-slate-500 font-semibold truncate pt-1">{med.composition}</p>
                 
                 <div className="flex justify-between items-center pt-2">
-                  <span className="text-[10px] text-slate-400 font-medium">MOQ: {med.minimum_order_quantity}</span>
                   <StatusBadge status={med.status} />
                 </div>
               </div>
@@ -223,7 +222,6 @@ export const MedicineCatalogue = () => {
                   <th className="px-6 py-4">Brand / Manufacturer</th>
                   <th className="px-6 py-4">Category</th>
                   <th className="px-6 py-4">Wholesale Rate</th>
-                  <th className="px-6 py-4">MOQ</th>
                   <th className="px-6 py-4">Availability</th>
                   <th className="px-6 py-4 text-right">Actions</th>
                 </tr>
@@ -241,7 +239,6 @@ export const MedicineCatalogue = () => {
                     </td>
                     <td className="px-6 py-4 text-xs text-slate-500">{med.category}</td>
                     <td className="px-6 py-4 font-bold text-brand-accent">{formatCurrency(med.wholesale_price)}</td>
-                    <td className="px-6 py-4 text-xs font-semibold text-slate-500">{med.minimum_order_quantity} Packs</td>
                     <td className="px-6 py-4"><StatusBadge status={med.status} /></td>
                     <td className="px-6 py-4 text-right">
                       <button

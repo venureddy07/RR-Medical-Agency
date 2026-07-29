@@ -274,3 +274,28 @@ html.dark .border-blue-600\/50 {
   display: flex;
   flex-direction: column;
 }
+
+/* Animations */
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.animate-fadein {
+  animation: fadeIn 0.2s ease-out forwards;
+}
+
+/* Mobile responsive padding and touch controls */
+@media (max-width: 767px) {
+  main {
+    padding-bottom: 5.5rem !important; /* Extra padding to prevent mobile bottom nav overlap */
+  }
+  
+  /* Make buttons and inputs more touch friendly */
+  button, 
+  a.button,
+  input, 
+  select, 
+  textarea {
+    min-height: 42px; /* Ensure 42px touch target minimum on mobile */
+  }
+}

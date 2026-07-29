@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { Outlet, Link, useNavigate } from 'react-router-dom';
+import { Outlet, Link, useNavigate, useLocation } from 'react-router-dom';
 import Sidebar from './Sidebar.jsx';
-import { Bell, User, Menu, X, ShieldAlert } from 'lucide-react';
+import { Bell, User, Menu, X, ShieldAlert, LayoutDashboard, Syringe, ClipboardList, CreditCard } from 'lucide-react';
 import useAuth from '../../hooks/useAuth.js';
 import useNotifications from '../../hooks/useNotifications.js';
 import { formatDate } from '../../utils/formatDate.js';
@@ -16,6 +16,8 @@ export const AdminLayout = () => {
   const [profileOpen, setProfileOpen] = useState(false);
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
+  const location = useLocation();
+  const [sidebarOpen, setSidebarOpen] = useState(false);
 
   useEffect(() => {
     const hours = new Date().getHours();
@@ -45,14 +47,30 @@ export const AdminLayout = () => {
   };
 
   return (
-    <div className="flex min-h-screen w-full bg-slate-50">
+    <div className="flex min-h-screen w-full bg-slate-50 dark:bg-slate-900 pb-16 md:pb-0">
+      {/* Backdrop Overlay */}
+      {sidebarOpen && (
+        <div 
+          onClick={() => setSidebarOpen(false)}
+          className="fixed inset-0 bg-black/45 z-40 md:hidden animate-fadein"
+        />
+      )}
+
       {/* Sidebar */}
-      <Sidebar type="admin" />
+      <Sidebar type="admin" isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0 min-h-screen">
         {/* Top Navbar */}
-        <header className="sticky top-0 z-30 flex h-16 w-full items-center justify-between border-b border-slate-200 bg-white px-6 shadow-sm">
+        <header className="sticky top-0 z-30 flex h-16 w-full items-center justify-between border-b border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-850 px-4 md:px-6 shadow-sm">
+          {/* Hamburger Menu Toggle (Mobile/Tablet) */}
+          <button
+            onClick={() => setSidebarOpen(true)}
+            className="md:hidden rounded-lg p-2 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 focus:outline-none transition-colors mr-2"
+            title="Open Menu"
+          >
+            <Menu className="h-6 w-6" />
+          </button>
           {/* Dashboard Greeting */}
           <div className="flex items-center gap-3">
             <h2 className="text-lg font-semibold text-slate-800 hidden sm:block">
@@ -173,6 +191,37 @@ export const AdminLayout = () => {
         isOpen={profileOpen} 
         onClose={() => setProfileOpen(false)} 
       />
+
+      {/* Mobile Bottom Navigation Bar */}
+      <div className="md:hidden fixed bottom-0 left-0 right-0 h-16 bg-brand-navy border-t border-slate-700 flex items-center justify-around z-40 text-white px-2">
+        {[
+          { name: 'Dashboard', path: '/admin/dashboard', icon: LayoutDashboard },
+          { name: 'Medicines', path: '/admin/medicines', icon: Syringe },
+          { name: 'Orders', path: '/admin/orders', icon: ClipboardList },
+          { name: 'Payments', path: '/admin/payments', icon: CreditCard },
+          { name: 'Notifications', path: '/admin/notifications', icon: Bell, badge: true }
+        ].map((item) => {
+          const Icon = item.icon;
+          const isActive = location.pathname.startsWith(item.path);
+          return (
+            <Link
+              key={item.name}
+              to={item.path}
+              className={`relative flex flex-col items-center justify-center w-14 h-14 rounded-xl transition-colors ${
+                isActive ? 'text-brand-accent font-bold' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Icon className="h-5 w-5 shrink-0" />
+              <span className="text-[8px] mt-0.5 tracking-tight">{item.name}</span>
+              {item.badge && unreadCount > 0 && (
+                <span className="absolute top-2 right-2.5 flex h-4 w-4 items-center justify-center rounded-full bg-danger text-[8px] font-bold text-white ring-1 ring-brand-navy">
+                  {unreadCount}
+                </span>
+              )}
+            </Link>
+          );
+        })}
+      </div>
     </div>
   );
 };

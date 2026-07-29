@@ -53,8 +53,8 @@ export const DataTable = ({
         </div>
       )}
 
-      {/* Table container */}
-      <div className="overflow-x-auto">
+      {/* Table container (Desktop / Tablet view) */}
+      <div className="overflow-x-auto hidden md:block">
         <table className="w-full text-left border-collapse">
           <thead>
             <tr className="bg-slate-50 border-b border-slate-100 text-slate-500 text-xs font-semibold uppercase tracking-wider">
@@ -92,6 +92,42 @@ export const DataTable = ({
             )}
           </tbody>
         </table>
+      </div>
+
+      {/* Mobile Card List container (below 768px) */}
+      <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-750">
+        {isLoading ? (
+          <div className="p-6">
+            <LoadingSkeleton rows={5} />
+          </div>
+        ) : paginatedData.length === 0 ? (
+          <div className="p-6">
+            <EmptyState message={emptyMessage} />
+          </div>
+        ) : (
+          paginatedData.map((row, index) => {
+            const customClass = rowClassName ? rowClassName(row) : '';
+            return (
+              <div key={index} className={`p-5 hover:bg-slate-50/55 dark:hover:bg-slate-800/40 transition-colors space-y-3.5 ${customClass}`}>
+                {columns.map((col) => {
+                  const headerText = col.header || '';
+                  return (
+                    <div key={col.header} className="flex justify-between items-start gap-4 text-xs">
+                      {headerText && (
+                        <span className="font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider min-w-[90px]">
+                          {headerText}
+                        </span>
+                      )}
+                      <div className={`text-slate-700 dark:text-slate-350 font-semibold ${!headerText ? 'w-full flex justify-end gap-2' : 'text-right'}`}>
+                        {col.cell ? col.cell(row) : row[col.accessor]}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })
+        )}
       </div>
 
       {/* Pagination Footer */}

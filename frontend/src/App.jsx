@@ -38,6 +38,7 @@ import StaffPage from './pages/admin/StaffPage.jsx';
 import AdminSettingsPage from './pages/admin/AdminSettingsPage.jsx';
 import ActivityLogsPage from './pages/admin/ActivityLogsPage.jsx';
 import ContactMessagesPage from './pages/admin/ContactMessagesPage.jsx';
+import AdminPaymentsPage from './pages/admin/AdminPaymentsPage.jsx';
 
 // User Portal Pages
 import UserHome from './pages/user/UserHome.jsx';
@@ -49,6 +50,9 @@ import OrderHistoryPage from './pages/user/OrderHistoryPage.jsx';
 import ReorderPage from './pages/user/ReorderPage.jsx';
 import UserNotificationsPage from './pages/user/UserNotificationsPage.jsx';
 import BusinessProfilePage from './pages/user/BusinessProfilePage.jsx';
+import UserPaymentsPage from './pages/user/UserPaymentsPage.jsx';
+import UserSupportPage from './pages/user/UserSupportPage.jsx';
+import AdminSupportPage from './pages/admin/AdminSupportPage.jsx';
 
 function App() {
   return (
@@ -84,6 +88,8 @@ function App() {
                   <Route path="reorder" element={<ReorderPage />} />
                   <Route path="notifications" element={<UserNotificationsPage />} />
                   <Route path="profile" element={<BusinessProfilePage />} />
+                  <Route path="payments" element={<UserPaymentsPage />} />
+                  <Route path="support" element={<UserSupportPage />} />
                   {/* Fallback to home */}
                   <Route path="" element={<Navigate to="home" replace />} />
                 </Route>
@@ -131,6 +137,8 @@ function App() {
                   <Route path="staff" element={<StaffPage />} />
                   <Route path="settings" element={<AdminSettingsPage />} />
                   <Route path="activity-logs" element={<ActivityLogsPage />} />
+                  <Route path="payments" element={<AdminPaymentsPage />} />
+                  <Route path="support" element={<AdminSupportPage />} />
                   
                   {/* Contact Messages (Restricted to SUPER_ADMIN, ADMIN, and Manager roles) */}
                   <Route 

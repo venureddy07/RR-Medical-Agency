@@ -33,7 +33,27 @@ export const StatusBadge = ({ status }) => {
 
     // Expiry specific
     EXPIRED: "bg-red-50 text-red-700 border-red-200",
-    DEACTIVATED: "bg-slate-100 text-slate-500 border-slate-300"
+    DEACTIVATED: "bg-slate-100 text-slate-500 border-slate-300",
+    
+    // Payment Statuses
+    PAID: "bg-emerald-50 text-emerald-700 border-emerald-200",
+    'PARTIALLY PAID': "bg-indigo-50 text-indigo-700 border-indigo-200",
+    UNPAID: "bg-amber-50 text-amber-700 border-amber-200",
+    OVERDUE: "bg-rose-50 text-rose-700 border-rose-200",
+    'ADVANCE PAID': "bg-cyan-50 text-cyan-700 border-cyan-200",
+
+    // Ticket Statuses
+    OPEN: "bg-blue-50 text-blue-700 border-blue-250",
+    'IN PROGRESS': "bg-amber-50 text-amber-700 border-amber-250",
+    'WAITING FOR CUSTOMER': "bg-purple-50 text-purple-700 border-purple-200",
+    RESOLVED: "bg-emerald-50 text-emerald-700 border-emerald-200",
+    CLOSED: "bg-slate-100 text-slate-500 border-slate-300",
+
+    // Priority badges
+    LOW: "bg-green-50 text-green-700 border-green-200",
+    MEDIUM: "bg-yellow-50 text-yellow-700 border-yellow-200",
+    HIGH: "bg-orange-50 text-orange-700 border-orange-200",
+    URGENT: "bg-red-50 text-red-700 border-red-200"
   };
 
   const defaultStyle = "bg-slate-50 text-slate-700 border-slate-200";

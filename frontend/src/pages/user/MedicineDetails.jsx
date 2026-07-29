@@ -283,28 +283,29 @@ export const MedicineDetails = ({ medicineId, onClose }) => {
               <button
                 type="button"
                 onClick={handleDecrement}
-                disabled={quantity <= 1}
-                className="px-4 py-2 hover:bg-slate-100"
+                disabled={medicine.total_stock === 0 || quantity <= 1}
+                className="px-4 py-2 hover:bg-slate-100 disabled:opacity-50"
               >
                 -
               </button>
 
               <input
                 type="number"
-                min={1}
+                min={medicine.total_stock > 0 ? 1 : 0}
                 max={medicine.total_stock}
+                disabled={medicine.total_stock === 0}
                 value={quantity}
                 onChange={(e) =>
                   handleQuantityChange(e.target.value)
                 }
-                className="w-20 text-center outline-none"
+                className="w-20 text-center outline-none disabled:bg-slate-50 disabled:text-slate-400"
               />
 
               <button
                 type="button"
                 onClick={handleIncrement}
-                disabled={quantity >= medicine.total_stock}
-                className="px-4 py-2 hover:bg-slate-100"
+                disabled={medicine.total_stock === 0 || quantity >= medicine.total_stock}
+                className="px-4 py-2 hover:bg-slate-100 disabled:opacity-50"
               >
                 +
               </button>

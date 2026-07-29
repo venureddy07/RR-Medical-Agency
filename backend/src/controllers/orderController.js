@@ -329,6 +329,40 @@ export const acceptOrder = async (req, res, next) => {
       [id, performUser]
     );
 
+    // Auto-generate invoice and ledger debit entry
+    const invNumber = `INV-${String(id).padStart(6, '0')}`;
+    const dueDate = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000);
+    await connection.query(
+      `INSERT INTO invoices (invoice_number, order_id, customer_id, due_date, total_amount, paid_amount, balance_amount, status)
+       VALUES (?, ?, ?, ?, ?, 0.00, ?, 'Unpaid')`,
+      [invNumber, id, order.customer_id, dueDate, calculated.total_amount, calculated.total_amount]
+    );
+
+    // Get latest ledger balance
+    const [ledgerRows] = await connection.query(
+      "SELECT balance FROM customer_ledger WHERE customer_id = ? ORDER BY date DESC, ledger_id DESC LIMIT 1",
+      [order.customer_id]
+    );
+    let runningBalance = ledgerRows.length > 0 ? parseFloat(ledgerRows[0].balance) : 0.00;
+    runningBalance += parseFloat(calculated.total_amount);
+
+    await connection.query(
+      `INSERT INTO customer_ledger (customer_id, description, debit, credit, balance)
+       VALUES (?, ?, ?, 0.00, ?)`,
+      [order.customer_id, `Invoice ${invNumber} for Order #${id}`, calculated.total_amount, runningBalance]
+    );
+
+    // Send Invoice Generated Notification
+    const [custRowsForNotif] = await connection.query('SELECT user_id FROM customers WHERE customer_id = ?', [order.customer_id]);
+    if (custRowsForNotif.length > 0) {
+      await notificationService.createNotification(
+        custRowsForNotif[0].user_id,
+        'Invoice Generated',
+        `Invoice ${invNumber} has been generated for your wholesale Order #${id} for ₹${calculated.total_amount.toFixed(2)}. Due date: ${dueDate.toLocaleDateString()}.`,
+        'INFO'
+      );
+    }
+
     // Notify customer
     const [custRows] = await connection.query('SELECT user_id FROM customers WHERE customer_id = ?', [order.customer_id]);
     if (custRows.length > 0) {
@@ -420,6 +454,28 @@ export const updateOrderStatus = async (req, res, next) => {
       'UPDATE orders SET status = ? WHERE order_id = ?',
       [status, id]
     );
+
+    // If order is cancelled, cancel corresponding invoice and record credit in customer ledger
+    if (status === 'CANCELLED') {
+      const [invRows] = await connection.query("SELECT invoice_id, total_amount, customer_id FROM invoices WHERE order_id = ?", [id]);
+      if (invRows.length > 0) {
+        const invoice = invRows[0];
+        await connection.query("UPDATE invoices SET status = 'Cancelled', balance_amount = 0.00 WHERE invoice_id = ?", [invoice.invoice_id]);
+        
+        const [ledgerRows] = await connection.query(
+          "SELECT balance FROM customer_ledger WHERE customer_id = ? ORDER BY date DESC, ledger_id DESC LIMIT 1",
+          [invoice.customer_id]
+        );
+        let runningBalance = ledgerRows.length > 0 ? parseFloat(ledgerRows[0].balance) : 0.00;
+        runningBalance -= parseFloat(invoice.total_amount);
+
+        await connection.query(
+          `INSERT INTO customer_ledger (customer_id, description, debit, credit, balance)
+           VALUES (?, ?, 0.00, ?, ?)`,
+          [invoice.customer_id, `Cancellation credit for Invoice INV-${String(id).padStart(6, '0')}`, invoice.total_amount, runningBalance]
+        );
+      }
+    }
 
     // Log timeline history
     await connection.query(
@@ -521,10 +577,7 @@ export const reorderValidate = async (req, res, next) => {
         continue;
       }
 
-      const validatedQty = Math.max(item.quantity, item.minimum_order_quantity);
-      if (validatedQty !== item.quantity) {
-        result.warnings.push(`Quantity for '${item.medicine_name}' was adjusted to meet the new minimum order quantity (${item.minimum_order_quantity}).`);
-      }
+      const validatedQty = Math.max(item.quantity, 1);
 
       result.validItems.push({
         medicine_id: item.medicine_id,

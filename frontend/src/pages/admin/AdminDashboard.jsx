@@ -3,8 +3,9 @@ import { useNavigate, Link } from 'react-router-dom';
 import { useTheme } from '../../context/ThemeContext.jsx';
 import { 
   Boxes, ClipboardList, TrendingUp, AlertTriangle, 
-  Users, ShoppingBag, ShieldCheck, ChevronRight 
+  Users, ShoppingBag, ShieldCheck, ChevronRight, MessageSquare 
 } from 'lucide-react';
+import supportService from '../../services/supportService.js';
 import { 
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
   PieChart, Pie, Cell,
@@ -38,6 +39,17 @@ export const AdminDashboard = () => {
   const [expiryList, setExpiryList] = useState([]);
   const [lowStockList, setLowStockList] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [supportStats, setSupportStats] = useState({
+    openTickets: 0,
+    inProgress: 0,
+    waitingForCustomer: 0,
+    resolvedToday: 0,
+    resolvedTotal: 0,
+    closedTickets: 0,
+    urgentTickets: 0,
+    todayNewTickets: 0,
+    recentConversations: []
+  });
 
   // Dynamic Chart States
   const [salesTrendData, setSalesTrendData] = useState([]);
@@ -90,6 +102,10 @@ export const AdminDashboard = () => {
           todaySales: parseFloat(todaySales.toFixed(2)),
           totalCustomers: customers.length
         });
+
+        // Fetch support stats
+        const supStats = await supportService.getSupportStats();
+        setSupportStats(supStats);
 
         // 1. Calculate Monthly Sales Trend dynamically
         const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -159,7 +175,7 @@ export const AdminDashboard = () => {
       )}
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-6 sm:grid-cols-3">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4">
         {[
           { name: 'Pending Orders', val: stats.pendingOrders, icon: ClipboardList, color: 'text-brand-accent bg-brand-accent/10', link: '/admin/orders' },
           { name: 'Low Stock Items', val: stats.lowStock, icon: AlertTriangle, color: 'text-warning bg-warning/10', link: '/admin/inventory' },
@@ -355,6 +371,87 @@ export const AdminDashboard = () => {
                   </div>
                 </div>
               ))
+            )}
+          </div>
+        </Card>
+      </div>
+
+      {/* Support Center Helpdesk Widget */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mt-6">
+        
+        {/* Support Stats metrics */}
+        <Card className="bg-white border border-slate-200 p-5 space-y-4 lg:col-span-1">
+          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+            <h3 className="text-sm font-bold text-slate-800 flex items-center gap-1.5">
+              <MessageSquare className="h-4.5 w-4.5 text-brand-blue" />
+              Support Helpdesk
+            </h3>
+            <Link to="/admin/support" className="text-[10px] font-bold text-brand-accent hover:underline">Go to Helpdesk</Link>
+          </div>
+          
+          <div className="grid grid-cols-2 gap-3 text-center">
+            <div className="bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-900/30 rounded-xl p-3">
+              <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block">Urgent Inbox</span>
+              <span className="text-xl font-bold text-red-600 mt-1 block">{supportStats.urgentTickets}</span>
+            </div>
+            <div className="bg-indigo-50 dark:bg-indigo-900/10 border border-indigo-200 dark:border-indigo-900/30 rounded-xl p-3">
+              <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block">Today's New</span>
+              <span className="text-xl font-bold text-indigo-600 mt-1 block">{supportStats.todayNewTickets}</span>
+            </div>
+          </div>
+          
+          <div className="space-y-2.5 text-xs font-semibold text-slate-650 pt-1.5">
+            <div className="flex justify-between">
+              <span>Open Tickets</span>
+              <span className="text-slate-800 dark:text-slate-250 font-bold">{supportStats.openTickets}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>In Progress</span>
+              <span className="text-slate-800 dark:text-slate-250 font-bold">{supportStats.inProgress}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>Waiting for Client</span>
+              <span className="text-slate-800 dark:text-slate-250 font-bold">{supportStats.waitingForCustomer}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>Resolved Today</span>
+              <span className="text-slate-850 dark:text-slate-200 font-bold">{supportStats.resolvedToday}</span>
+            </div>
+          </div>
+        </Card>
+
+        {/* Recent Conversations */}
+        <Card className="bg-white border border-slate-200 p-5 space-y-4 lg:col-span-2">
+          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+            <h3 className="text-sm font-bold text-slate-800">Recent active conversations</h3>
+            <span className="text-[10px] font-bold text-slate-450 uppercase tracking-widest">Realtime Updates</span>
+          </div>
+
+          <div className="divide-y divide-slate-100 space-y-1">
+            {supportStats.recentConversations && supportStats.recentConversations.length > 0 ? (
+              supportStats.recentConversations.slice(0, 4).map((conv, idx) => (
+                <div 
+                  key={idx} 
+                  onClick={() => navigate(`/admin/support?id=${conv.ticket_number}`)}
+                  className="py-2.5 flex items-start justify-between gap-4 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/40 rounded-xl px-2 transition-colors"
+                >
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-bold text-xs text-slate-850 dark:text-slate-100">{conv.business_name}</span>
+                      <span className="text-[9px] font-mono text-slate-400">{conv.ticket_number}</span>
+                    </div>
+                    <p className="text-xs text-slate-500 truncate">{conv.last_message_text || conv.subject}</p>
+                  </div>
+                  <div className="flex flex-col items-end gap-1.5 shrink-0">
+                    <span className="text-[9px] text-slate-400 font-bold">
+                      {new Date(conv.last_message_time || conv.updated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    </span>
+                    <StatusBadge status={conv.status} />
+                  </div>
+                </div>
+              ))
+            ) : (
+              <div className="text-center text-xs text-slate-400 py-10">No recent conversations.</div>
             )}
           </div>
         </Card>

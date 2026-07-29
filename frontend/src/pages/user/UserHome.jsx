@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useContext } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { Search, ShoppingBag, Clock, CheckCircle2, RotateCcw } from 'lucide-react';
+import { Search, ShoppingBag, Clock, CheckCircle2, RotateCcw, MessageSquare, AlertCircle, HelpCircle, FileCheck } from 'lucide-react';
+import supportService from '../../services/supportService.js';
 import SearchBar from '../../components/ui/SearchBar.jsx';
 import Card from '../../components/ui/Card.jsx';
 import StatusBadge from '../../components/ui/StatusBadge.jsx';
@@ -17,6 +18,7 @@ export const UserHome = () => {
   const [recentMeds, setRecentMeds] = useState([]);
   const [stats, setStats] = useState({ active: 0, delivered: 0 });
   const [isLoading, setIsLoading] = useState(true);
+  const [supportStats, setSupportStats] = useState({ openTickets: 0, waitingForReply: 0, resolvedTickets: 0, unreadCount: 0 });
 
   useEffect(() => {
     const loadHomeData = async () => {
@@ -36,6 +38,10 @@ export const UserHome = () => {
         // Load some medicines as suggestion catalogue
         const medicines = await medicineService.getAll();
         setRecentMeds(medicines.slice(0, 4));
+
+        // Load support stats
+        const supStats = await supportService.getSupportStats();
+        setSupportStats(supStats);
       } catch (e) {
         console.error("Failed to load dashboard data", e);
       } finally {
@@ -72,7 +78,7 @@ export const UserHome = () => {
       </div>
 
       {/* KPI Stats cards */}
-      <div className="grid grid-cols-1 gap-5 sm:grid-cols-3">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
         <Card className="flex items-center gap-4 bg-white border border-slate-100 hover:border-slate-200">
           <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-brand-accent/15 text-brand-accent">
             <Clock className="h-6 w-6" />
@@ -170,6 +176,42 @@ export const UserHome = () => {
                 </div>
               ))
             )}
+          </div>
+
+          {/* Support Center Sidebar Widget */}
+          <h3 className="text-lg font-bold text-slate-800 pt-2 flex items-center gap-1.5">
+            <MessageSquare className="h-4.5 w-4.5 text-brand-blue" />
+            Support Center
+            {supportStats.unreadCount > 0 && (
+              <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-danger text-[10px] font-bold text-white px-1">
+                {supportStats.unreadCount}
+              </span>
+            )}
+          </h3>
+          <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-4 shadow-sm">
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div className="bg-blue-50/50 dark:bg-blue-900/10 rounded-lg py-2">
+                <span className="text-[10px] text-slate-400 font-bold block uppercase">Open</span>
+                <span className="text-sm font-bold text-blue-700 dark:text-blue-400">{supportStats.openTickets}</span>
+              </div>
+              <div className="bg-purple-50/50 dark:bg-purple-900/10 rounded-lg py-2">
+                <span className="text-[10px] text-slate-400 font-bold block uppercase">Waiting</span>
+                <span className="text-sm font-bold text-purple-700 dark:text-purple-400">{supportStats.waitingForReply}</span>
+              </div>
+              <div className="bg-emerald-50/50 dark:bg-emerald-900/10 rounded-lg py-2">
+                <span className="text-[10px] text-slate-400 font-bold block uppercase">Resolved</span>
+                <span className="text-sm font-bold text-emerald-700 dark:text-emerald-400">{supportStats.resolvedTickets}</span>
+              </div>
+            </div>
+            
+            <div className="flex gap-2">
+              <button
+                onClick={() => navigate('/user/support')}
+                className="flex-1 py-2 bg-brand-blue hover:bg-brand-blue-hover text-white text-xs font-bold rounded-lg shadow-sm text-center"
+              >
+                Inquiries Inbox
+              </button>
+            </div>
           </div>
         </div>
       </div>

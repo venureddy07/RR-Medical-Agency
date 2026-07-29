@@ -13,6 +13,8 @@ import staffRoutes from './routes/staffRoutes.js';
 import notificationRoutes from './routes/notificationRoutes.js';
 import activityLogRoutes from './routes/activityLogRoutes.js';
 import contactRoutes from './routes/contactRoutes.js';
+import paymentRoutes from './routes/paymentRoutes.js';
+import supportRoutes from './routes/supportRoutes.js';
 
 import errorHandler from './middleware/errorMiddleware.js';
 
@@ -39,6 +41,8 @@ app.use('/api/staff', staffRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/activity-logs', activityLogRoutes);
 app.use('/api/contacts', contactRoutes);
+app.use('/api/payments', paymentRoutes);
+app.use('/api/support', supportRoutes);
 
 // Base route
 app.get('/', (req, res) => {
