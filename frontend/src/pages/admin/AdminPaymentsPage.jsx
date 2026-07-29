@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useContext } from 'react';
 import { 
   CreditCard, Search, Eye, Download, FileText, 
   TrendingUp, Clock, AlertTriangle, CheckCircle2, 
@@ -18,8 +18,11 @@ import Modal from '../../components/ui/Modal.jsx';
 import { downloadInvoicePDF, downloadReceiptPDF } from '../../utils/paymentPDF.js';
 import { useTheme } from '../../context/ThemeContext.jsx';
 import { useSearchParams } from 'react-router-dom';
+import { AuthContext } from '../../context/AuthContext.jsx';
+
 export const AdminPaymentsPage = () => {
   const { theme } = useTheme();
+  const { user } = useContext(AuthContext);
   const [invoices, setInvoices] = useState([]);
   const [customers, setCustomers] = useState([]);
   const [reportsData, setReportsData] = useState(null);
@@ -487,6 +490,15 @@ export const AdminPaymentsPage = () => {
       { name: '90+ Days Late', value: parseFloat(aging.aging_90_plus || 0), color: '#7F1D1D' }
     ].filter(item => item.value > 0);
   }, [reportsData]);
+
+  if (!user) {
+    return (
+      <div className="flex items-center justify-center min-h-[400px] text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-900 rounded-xl p-8 border border-slate-200 dark:border-slate-800 shadow-sm">
+        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-650"></div>
+        <span className="ml-3 text-sm text-slate-500 font-semibold">Loading user profile...</span>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 animate-slideup text-slate-800 dark:text-slate-100">
