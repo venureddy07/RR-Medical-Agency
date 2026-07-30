@@ -216,11 +216,18 @@ export const getOrderById = async (req, res, next) => {
       [id]
     );
 
+    // Fetch associated delivery if it exists
+    const [delivery] = await db.query(
+      'SELECT d.*, s.staff_name as delivery_staff_name FROM deliveries d LEFT JOIN staff s ON d.assigned_staff_id = s.staff_id WHERE d.order_id = ?',
+      [id]
+    );
+
     res.json({
       order: orders[0],
       items,
       allocations,
-      timeline
+      timeline,
+      delivery: delivery[0] || null
     });
   } catch (error) {
     next(error);
@@ -689,6 +696,19 @@ export const applyDiscount = async (req, res, next) => {
     next(error);
   } finally {
     connection.release();
+  }
+};
+
+export const getCustomerOrders = async (req, res, next) => {
+  try {
+    const { customerId } = req.params;
+    const [rows] = await db.query(
+      "SELECT order_id, order_date, total_amount, status FROM orders WHERE customer_id = ? ORDER BY order_date DESC",
+      [customerId]
+    );
+    res.json(rows);
+  } catch (error) {
+    next(error);
   }
 };
 

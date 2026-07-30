@@ -168,6 +168,16 @@ try {
     await connection.query("ALTER TABLE staff MODIFY COLUMN staff_role ENUM('SUPER_ADMIN','ADMIN','INVENTORY_MANAGER','ORDER_MANAGER','DELIVERY_MANAGER','ACCOUNTS_MANAGER') NOT NULL");
   }
 
+  // Check and add delivery_notes and priority columns to deliveries table
+  const [delCols] = await connection.query("SHOW COLUMNS FROM deliveries");
+  const delColNames = delCols.map(c => c.Field);
+  if (!delColNames.includes('delivery_notes')) {
+    await connection.query("ALTER TABLE deliveries ADD COLUMN delivery_notes TEXT DEFAULT NULL");
+  }
+  if (!delColNames.includes('priority')) {
+    await connection.query("ALTER TABLE deliveries ADD COLUMN priority ENUM('HIGH', 'NORMAL', 'LOW') DEFAULT 'NORMAL'");
+  }
+
   // Seed ACCOUNTS_MANAGER staff user if not exists
   const [existingAccts] = await connection.query(
     "SELECT user_id FROM users WHERE email = ?",
@@ -263,6 +273,80 @@ try {
           [order.customer_id, payDate, `Payment received for Invoice ${invNumber}`, paidAmt, runningBalance]
         );
       }
+    }
+  }
+
+  // If no invoices exist at all, generate realistic demo invoices/orders
+  const [invoiceCountCheck] = await connection.query("SELECT COUNT(*) as count FROM invoices");
+  if (invoiceCountCheck[0].count === 0) {
+    console.log("No invoices found. Generating realistic demo invoices and orders...");
+    const [custs] = await connection.query("SELECT customer_id FROM customers");
+    if (custs.length > 0) {
+      const demoData = [
+        { total: 15450.00, status: 'Paid', daysAgo: 10, payMethod: 'UPI', utr: 'UTR9982736152' },
+        { total: 8200.00, status: 'Pending', daysAgo: 5, payMethod: null, utr: null },
+        { total: 12500.00, status: 'Partially Paid', daysAgo: 8, paid: 5000.00, payMethod: 'Bank Transfer', utr: 'TXN882731625' },
+        { total: 9500.00, status: 'Overdue', daysAgo: 20, payMethod: null, utr: null }
+      ];
+
+      for (let i = 0; i < demoData.length; i++) {
+        const item = demoData[i];
+        const customerId = custs[i % custs.length].customer_id;
+        const orderDate = new Date(Date.now() - item.daysAgo * 24 * 60 * 60 * 1000);
+        
+        // 1. Insert order
+        const [ordResult] = await connection.query(
+          `INSERT INTO orders (customer_id, order_date, subtotal, gst_amount, total_amount, priority, status)
+           VALUES (?, ?, ?, ?, ?, 1, ?)`,
+          [customerId, orderDate, item.total / 1.12, (item.total / 1.12) * 0.12, item.total, item.status === 'Paid' ? 'DELIVERED' : 'NEW']
+        );
+        const orderId = ordResult.insertId;
+
+        // 2. Insert invoice
+        const invNumber = `INV-DEMO${String(orderId).padStart(4, '0')}`;
+        const dueDate = new Date(orderDate.getTime() + 15 * 24 * 60 * 60 * 1000);
+        const paidAmt = item.paid || (item.status === 'Paid' ? item.total : 0.00);
+        const balanceAmt = item.total - paidAmt;
+
+        const [invResult] = await connection.query(
+          `INSERT INTO invoices (invoice_number, order_id, customer_id, invoice_date, due_date, total_amount, paid_amount, balance_amount, status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [invNumber, orderId, customerId, orderDate, dueDate, item.total, paidAmt, balanceAmt, item.status]
+        );
+        const invoiceId = invResult.insertId;
+
+        // 3. Ledger entry for debit
+        const [ledgerRows] = await connection.query(
+          "SELECT balance FROM customer_ledger WHERE customer_id = ? ORDER BY date DESC, ledger_id DESC LIMIT 1",
+          [customerId]
+        );
+        let runningBalance = ledgerRows.length > 0 ? parseFloat(ledgerRows[0].balance) : 0.00;
+        runningBalance += item.total;
+
+        await connection.query(
+          `INSERT INTO customer_ledger (customer_id, date, description, debit, credit, balance)
+           VALUES (?, ?, ?, ?, 0.00, ?)`,
+          [customerId, orderDate, `Demo Invoice ${invNumber}`, item.total, runningBalance]
+        );
+
+        // 4. If paid amount > 0, insert payment and ledger entry for credit
+        if (paidAmt > 0) {
+          const payDate = new Date(orderDate.getTime() + 1 * 24 * 60 * 60 * 1000);
+          await connection.query(
+            `INSERT INTO payments (invoice_id, customer_id, amount, payment_date, payment_method, transaction_reference, notes, status)
+             VALUES (?, ?, ?, ?, ?, ?, 'Demo payment seed', 'Approved')`,
+            [invoiceId, customerId, paidAmt, payDate, item.payMethod || 'UPI', item.utr || 'UTR12345678']
+          );
+
+          runningBalance -= paidAmt;
+          await connection.query(
+            `INSERT INTO customer_ledger (customer_id, date, description, debit, credit, balance)
+             VALUES (?, ?, ?, 0.00, ?, ?)`,
+            [customerId, payDate, `Demo Payment received for Invoice ${invNumber}`, paidAmt, runningBalance]
+          );
+        }
+      }
+      console.log("Demo invoices seeded successfully.");
     }
   }
 

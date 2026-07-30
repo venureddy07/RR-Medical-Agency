@@ -298,3 +298,41 @@ export const deleteCustomer = async (req, res, next) => {
     connection.release();
   }
 };
+
+export const getActiveApprovedCustomers = async (req, res, next) => {
+  try {
+    const query = `
+      SELECT 
+        c.customer_id,
+        u.business_id AS customer_code,
+        c.business_name,
+        c.contact_person AS owner_name,
+        c.email,
+        c.phone,
+        c.credit_limit,
+        c.status AS account_status,
+        COALESCE(
+          (SELECT SUM(i.balance_amount) 
+           FROM invoices i 
+           WHERE i.customer_id = c.customer_id 
+             AND i.status IN ('Pending', 'Partially Paid', 'Overdue', 'Rejected')
+          ), 0
+        ) AS outstanding_balance,
+        (c.credit_limit - COALESCE(
+          (SELECT SUM(i.balance_amount) 
+           FROM invoices i 
+           WHERE i.customer_id = c.customer_id 
+             AND i.status IN ('Pending', 'Partially Paid', 'Overdue', 'Rejected')
+          ), 0
+        )) AS available_credit
+      FROM customers c
+      JOIN users u ON c.user_id = u.user_id
+      WHERE c.status = 'ACTIVE' AND u.account_status = 'ACTIVE'
+      ORDER BY c.business_name ASC
+    `;
+    const [rows] = await db.query(query);
+    res.json(rows);
+  } catch (error) {
+    next(error);
+  }
+};

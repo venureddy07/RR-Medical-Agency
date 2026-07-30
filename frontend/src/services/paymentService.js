@@ -6,6 +6,11 @@ export const paymentService = {
     return response.data;
   },
 
+  async getAdminInvoices(params) {
+    const response = await api.get('/payments/admin/invoices', { params });
+    return response.data;
+  },
+
   async getInvoiceById(id) {
     const response = await api.get(`/payments/invoices/${id}`);
     return response.data;

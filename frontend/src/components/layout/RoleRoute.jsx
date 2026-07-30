@@ -1,6 +1,7 @@
 import React from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import useAuth from '../../hooks/useAuth.js';
+import AccessDeniedPage from '../../pages/admin/AccessDeniedPage.jsx';
 
 export const RoleRoute = ({ children, allowedRoles }) => {
   const { user, loading } = useAuth();
@@ -23,17 +24,22 @@ export const RoleRoute = ({ children, allowedRoles }) => {
     );
   }
 
+  if (!user || !user.role) {
+    return <Navigate to="/login" replace />;
+  }
+
   const canReceiveDelegation = ['ORDER_MANAGER', 'INVENTORY_MANAGER', 'DELIVERY_MANAGER'].includes(user?.role);
   const isDelegatedAdmin = allowedRoles.includes('ADMIN') && user?.admin_authority === 1 && canReceiveDelegation;
 
-  if (!user || !user.role || (!allowedRoles.includes(user.role) && !isDelegatedAdmin)) {
-    console.log('RoleRoute access denied:', { user, allowedRoles });
-    if (user && user.role === 'USER') {
+  const hasAllowedRole = allowedRoles.includes(user.role) || 
+                         (user.secondary_role && allowedRoles.includes(user.secondary_role));
+
+  if (!hasAllowedRole && !isDelegatedAdmin) {
+    console.log('RoleRoute access denied (403):', { user, allowedRoles });
+    if (user.role === 'USER') {
       return <Navigate to="/user/home" replace />;
-    } else if (user && ['SUPER_ADMIN', 'ADMIN', 'ORDER_MANAGER', 'DELIVERY_MANAGER', 'INVENTORY_MANAGER', 'ACCOUNTS_MANAGER'].includes(user.role)) {
-      return <Navigate to="/admin/dashboard" replace />;
     }
-    return <Navigate to="/login" replace />;
+    return <AccessDeniedPage />;
   }
 
   return children;

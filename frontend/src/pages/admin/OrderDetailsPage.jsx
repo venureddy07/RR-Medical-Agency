@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Check, X, ShieldAlert, Truck, Package, Play, CheckCircle } from 'lucide-react';
 import orderService from '../../services/orderService.js';
+import deliveryService from '../../services/deliveryService.js';
+import staffService from '../../services/staffService.js';
 import { formatCurrency } from '../../utils/formatCurrency.js';
 import { formatDate } from '../../utils/formatDate.js';
 import StatusBadge from '../../components/ui/StatusBadge.jsx';
@@ -26,6 +28,49 @@ export const OrderDetailsPage = ({ orderId, onClose }) => {
   const [actionLoading, setActionLoading] = useState(false);
   const [priorityLevel, setPriorityLevel] = useState(1);
   const [errorMsg, setErrorMsg] = useState('');
+
+  // Delivery Assignment State
+  const [assignDeliveryOpen, setAssignDeliveryOpen] = useState(false);
+  const [deliveryManagers, setDeliveryManagers] = useState([]);
+  const [selectedStaffId, setSelectedStaffId] = useState('');
+  const [deliveryNotes, setDeliveryNotes] = useState('');
+  const [deliveryPriority, setDeliveryPriority] = useState('NORMAL');
+  const [isAssigning, setIsAssigning] = useState(false);
+
+  const handleOpenDeliveryAssignment = async () => {
+    try {
+      const staffList = await staffService.getAll();
+      const dms = staffList.filter(s => s.staff_role === 'DELIVERY_MANAGER' && s.status === 'ACTIVE');
+      setDeliveryManagers(dms);
+      setAssignDeliveryOpen(true);
+    } catch (e) {
+      alert("Failed to load delivery managers list.");
+    }
+  };
+
+  const handleSaveDeliveryAssignment = async (e) => {
+    e.preventDefault();
+    if (!selectedStaffId) {
+      alert("Please select a Delivery Manager.");
+      return;
+    }
+    setIsAssigning(true);
+    try {
+      await deliveryService.assign(
+        data.delivery.delivery_id,
+        parseInt(selectedStaffId),
+        deliveryNotes,
+        deliveryPriority
+      );
+      setAssignDeliveryOpen(false);
+      await fetchOrderDetails();
+      alert("Delivery successfully assigned.");
+    } catch (err) {
+      alert(err.response?.data?.message || "Failed to assign delivery.");
+    } finally {
+      setIsAssigning(false);
+    }
+  };
 
   // Discount states
   const [discountPct, setDiscountPct] = useState(0);
@@ -444,13 +489,19 @@ export const OrderDetailsPage = ({ orderId, onClose }) => {
             </button>
           )}
 
-          {order.status === 'PACKED' && canApprove && (
+          {order.status === 'PACKED' && canApprove && data?.delivery && data?.delivery?.assigned_staff_id === null && (
             <button
-              onClick={() => navigate(`/admin/deliveries?orderId=${order.order_id}`)}
+              onClick={handleOpenDeliveryAssignment}
               className="bg-sky-600 hover:bg-sky-700 text-white font-semibold py-2.5 px-4 rounded-xl text-xs flex items-center gap-1.5 shadow"
             >
-              <Truck className="h-4 w-4" /> Assign Route & Dispatch
+              <Truck className="h-4 w-4" /> Assign Delivery Manager
             </button>
+          )}
+
+          {order.status === 'PACKED' && data?.delivery && data?.delivery?.assigned_staff_id !== null && (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+              <Truck className="h-4 w-4" /> Delivery Assigned to {data.delivery.delivery_staff_name}
+            </span>
           )}
 
           {order.status === 'DISPATCHED' && canApprove && (
@@ -595,6 +646,59 @@ export const OrderDetailsPage = ({ orderId, onClose }) => {
               </div>
             </div>
           </div>
+
+          {/* Delivery Assignment Information */}
+          {data?.delivery && (
+            <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-4 animate-fadein">
+              <h3 className="text-sm font-bold text-slate-800 border-b border-slate-100 pb-3 flex items-center gap-1.5">
+                <Truck className="h-4 w-4 text-brand-accent" /> Delivery Status & Courier Info
+              </h3>
+              <div className="space-y-3 text-xs font-semibold text-slate-500">
+                <div className="flex justify-between items-center pb-2 border-b border-slate-100">
+                  <span>Delivery Status</span>
+                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                    data.delivery.delivery_status === 'DELIVERED' ? 'bg-emerald-100 text-emerald-800 border border-emerald-200' :
+                    data.delivery.delivery_status === 'PENDING' ? 'bg-slate-100 text-slate-650' :
+                    'bg-sky-100 text-sky-850'
+                  }`}>
+                    {data.delivery.delivery_status}
+                  </span>
+                </div>
+                <div className="flex justify-between items-center pb-2 border-b border-slate-100">
+                  <span>Assigned Courier</span>
+                  <span className="font-bold text-slate-700">{data.delivery.delivery_staff_name || 'Unassigned'}</span>
+                </div>
+                <div className="flex justify-between items-center pb-2 border-b border-slate-100">
+                  <span>Priority Setting</span>
+                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                    data.delivery.priority === 'HIGH' ? 'bg-red-100 text-red-800' :
+                    data.delivery.priority === 'LOW' ? 'bg-slate-150 text-slate-600' :
+                    'bg-blue-100 text-blue-800'
+                  }`}>
+                    {data.delivery.priority || 'NORMAL'}
+                  </span>
+                </div>
+                {data.delivery.delivery_notes && (
+                  <div className="flex flex-col pb-2 border-b border-slate-100">
+                    <span className="text-[10px] uppercase text-slate-400 mb-1">Courier Dispatch Notes</span>
+                    <p className="text-slate-600 font-medium bg-slate-50 p-2.5 rounded-lg border border-slate-150 whitespace-pre-wrap">{data.delivery.delivery_notes}</p>
+                  </div>
+                )}
+                {data.delivery.dispatch_date && (
+                  <div className="flex justify-between items-center pb-2 border-b border-slate-100">
+                    <span>Dispatched Date</span>
+                    <span className="text-slate-600 font-medium">{formatDate(data.delivery.dispatch_date)}</span>
+                  </div>
+                )}
+                {data.delivery.delivery_date && (
+                  <div className="flex justify-between items-center pb-2">
+                    <span>Delivered Date</span>
+                    <span className="text-slate-600 font-medium">{formatDate(data.delivery.delivery_date)}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Apply Discount Section (Only for NEW orders) */}
           {order.status === 'NEW' && canApprove && (
@@ -858,6 +962,77 @@ export const OrderDetailsPage = ({ orderId, onClose }) => {
             </Button>
           </div>
         </div>
+      </Modal>
+
+      {/* Assign Delivery Manager Modal */}
+      <Modal
+        isOpen={assignDeliveryOpen}
+        onClose={() => setAssignDeliveryOpen(false)}
+        title="Assign Delivery Manager & Courier Dispatch"
+        size="md"
+      >
+        <form onSubmit={handleSaveDeliveryAssignment} className="space-y-4 text-xs font-semibold text-slate-600">
+          <p className="text-slate-500 font-medium">
+            Select a Delivery Manager courier to allocate the dispatch shipment and configure operational instructions.
+          </p>
+
+          <div>
+            <label className="block text-slate-500 mb-1">Select Delivery Manager *</label>
+            <select
+              required
+              value={selectedStaffId}
+              onChange={(e) => setSelectedStaffId(e.target.value)}
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-brand-accent bg-slate-50 font-bold"
+            >
+              <option value="">-- Choose Active Courier --</option>
+              {deliveryManagers.map(dm => (
+                <option key={dm.staff_id} value={dm.staff_id}>
+                  {dm.staff_name} (ID: {dm.staff_id})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-slate-500 mb-1">Delivery Priority</label>
+            <select
+              value={deliveryPriority}
+              onChange={(e) => setDeliveryPriority(e.target.value)}
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-brand-accent bg-slate-50 font-bold"
+            >
+              <option value="LOW">Low</option>
+              <option value="NORMAL">Normal</option>
+              <option value="HIGH">High</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-slate-500 mb-1">Delivery Instructions / Notes</label>
+            <textarea
+              value={deliveryNotes}
+              onChange={(e) => setDeliveryNotes(e.target.value)}
+              placeholder="e.g. Ensure boxes are kept upright. Contact before arriving."
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-brand-accent bg-slate-50 resize-none font-medium h-24"
+            ></textarea>
+          </div>
+
+          <div className="flex justify-end gap-3 pt-3 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => setAssignDeliveryOpen(false)}
+              className="text-xs font-semibold text-slate-500 hover:underline"
+            >
+              Cancel
+            </button>
+            <Button
+              type="submit"
+              isLoading={isAssigning}
+              className="px-5 text-xs py-3"
+            >
+              Save Assignment
+            </Button>
+          </div>
+        </form>
       </Modal>
     </div>
   );

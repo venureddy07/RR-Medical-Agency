@@ -16,9 +16,9 @@ const router = express.Router();
 // Autocomplete is accessible by all authenticated users
 router.get('/autocomplete', protect, getAutocomplete);
 
-// General viewing is accessible by all authenticated users
-router.get('/', protect, getAllMedicines);
-router.get('/:id', protect, getMedicineById);
+// General viewing is accessible by authorized roles (Admins, Inventory Manager, and B2B Customers)
+router.get('/', protect, authorize('SUPER_ADMIN', 'ADMIN', 'INVENTORY_MANAGER', 'USER'), getAllMedicines);
+router.get('/:id', protect, authorize('SUPER_ADMIN', 'ADMIN', 'INVENTORY_MANAGER', 'USER'), getMedicineById);
 
 // Modifications are restricted to ADMIN and INVENTORY_MANAGER
 router.post(

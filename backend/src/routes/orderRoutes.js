@@ -7,7 +7,8 @@ import {
   acceptOrder, 
   updateOrderStatus,
   reorderValidate,
-  applyDiscount
+  applyDiscount,
+  getCustomerOrders
 } from '../controllers/orderController.js';
 import protect from '../middleware/authMiddleware.js';
 import authorize from '../middleware/roleMiddleware.js';
@@ -34,6 +35,7 @@ router.put('/:id/status', authorize('SUPER_ADMIN', 'ADMIN', 'ORDER_MANAGER'), up
 router.put('/:id/apply-discount', authorize('SUPER_ADMIN', 'ADMIN', 'ORDER_MANAGER'), validateBody(['discountPercentage', 'discountType']), applyDiscount);
 
 // Common route (Both Admin and User can view specific order details)
-router.get('/:id', getOrderById);
+router.get('/customer/:customerId', authorize('SUPER_ADMIN', 'ADMIN', 'ORDER_MANAGER', 'ACCOUNTS_MANAGER'), getCustomerOrders);
+router.get('/:id', authorize('SUPER_ADMIN', 'ADMIN', 'ORDER_MANAGER', 'DELIVERY_MANAGER', 'USER'), getOrderById);
 
 export default router;

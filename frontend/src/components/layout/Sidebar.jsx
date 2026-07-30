@@ -57,28 +57,47 @@ export const Sidebar = ({ type, isOpen, onClose }) => {
     return () => clearInterval(interval);
   }, [user]);
 
-  // Define navigation lists based on role type
+  // Define navigation lists dynamically based on role permissions
+  const isFullAdmin = user?.role === 'SUPER_ADMIN' || user?.role === 'ADMIN' || user?.admin_authority === 1;
+
+  const hasRoleAccess = (allowedRoles) => {
+    return allowedRoles.includes(user?.role) || 
+           (user?.secondary_role && allowedRoles.includes(user?.secondary_role));
+  };
+
   const adminMenu = [
     { name: 'Home', path: '/admin/home', icon: Home },
     { name: 'Dashboard', path: '/admin/dashboard', icon: LayoutDashboard },
-    { name: 'Medicines', path: '/admin/medicines', icon: MedicineIcon },
-    { name: 'Inventory', path: '/admin/inventory', icon: Boxes },
-    { name: 'Orders', path: '/admin/orders', icon: ClipboardList },
-    { name: 'Customers', path: '/admin/customers', icon: Users },
-    { name: 'Deliveries', path: '/admin/deliveries', icon: Truck },
-    { name: 'Payments', path: '/admin/payments', icon: CreditCard },
-    { name: 'Reports', path: '/admin/reports', icon: FileText },
-    { name: 'Support Center', path: '/admin/support', icon: MessageSquare, supportBadge: true },
-    { name: 'Notifications', path: '/admin/notifications', icon: Bell, badge: true },
-    { name: 'Staff', path: '/admin/staff', icon: Users2 }
   ];
 
-  const hasContactAccess = ['SUPER_ADMIN', 'ADMIN', 'ORDER_MANAGER', 'INVENTORY_MANAGER', 'DELIVERY_MANAGER'].includes(user?.role);
-  if (hasContactAccess) {
-    adminMenu.push({ name: 'Contact Messages', path: '/admin/contact-messages', icon: Mail });
+  if (isFullAdmin || hasRoleAccess(['INVENTORY_MANAGER'])) {
+    adminMenu.push({ name: 'Medicines', path: '/admin/medicines', icon: MedicineIcon });
+    adminMenu.push({ name: 'Inventory', path: '/admin/inventory', icon: Boxes });
   }
 
-  if (user?.role === 'SUPER_ADMIN' || user?.role === 'ADMIN' || user?.admin_authority === 1) {
+  if (isFullAdmin || hasRoleAccess(['ORDER_MANAGER'])) {
+    adminMenu.push({ name: 'Orders', path: '/admin/orders', icon: ClipboardList });
+  }
+
+  if (isFullAdmin) {
+    adminMenu.push({ name: 'Customers', path: '/admin/customers', icon: Users });
+  }
+
+  if (isFullAdmin || hasRoleAccess(['DELIVERY_MANAGER'])) {
+    adminMenu.push({ name: 'Deliveries', path: '/admin/deliveries', icon: Truck });
+  }
+
+  if (isFullAdmin || hasRoleAccess(['ACCOUNTS_MANAGER'])) {
+    adminMenu.push({ name: 'Payments', path: '/admin/payments', icon: CreditCard });
+  }
+
+  adminMenu.push({ name: 'Reports', path: '/admin/reports', icon: FileText });
+  adminMenu.push({ name: 'Support Center', path: '/admin/support', icon: MessageSquare, supportBadge: true });
+  adminMenu.push({ name: 'Notifications', path: '/admin/notifications', icon: Bell, badge: true });
+  adminMenu.push({ name: 'Contact Messages', path: '/admin/contact-messages', icon: Mail });
+
+  if (isFullAdmin) {
+    adminMenu.push({ name: 'Staff', path: '/admin/staff', icon: Users2 });
     adminMenu.push({ name: 'Activity Logs', path: '/admin/activity-logs', icon: ShieldCheck });
   }
 
@@ -98,17 +117,6 @@ export const Sidebar = ({ type, isOpen, onClose }) => {
   ];
 
   let menuItems = type === 'admin' ? adminMenu : userMenu;
-  if (type === 'admin' && user?.role === 'ACCOUNTS_MANAGER') {
-    menuItems = [
-      { name: 'Dashboard', path: '/admin/dashboard', icon: LayoutDashboard },
-      { name: 'Payments', path: '/admin/payments?tab=pending_verifications', icon: CreditCard },
-      { name: 'Invoices', path: '/admin/payments?tab=invoices', icon: FileText },
-      { name: 'Customer Ledger', path: '/admin/payments?tab=ledger', icon: TrendingUp },
-      { name: 'Payment Support', path: '/admin/support', icon: MessageSquare },
-      { name: 'Reports', path: '/admin/payments?tab=reports', icon: Landmark },
-      { name: 'Notifications', path: '/admin/notifications', icon: Bell, badge: true }
-    ];
-  }
 
   return (
     <aside 

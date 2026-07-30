@@ -18,10 +18,31 @@ export const getInvoices = async (req, res, next) => {
     await updateOverdueInvoices();
 
     let query = `
-      SELECT i.*, o.order_date, c.business_name, c.contact_person
+      SELECT 
+        i.*,
+        i.status AS payment_status,
+        i.invoice_date,
+        i.created_at AS invoice_created_at,
+        o.order_date, 
+        c.business_name, 
+        c.contact_person AS customer_name,
+        c.contact_person,
+        p.transaction_reference AS utr,
+        p.payment_method,
+        p.attachment_path AS receipt,
+        p.status AS verification_status
       FROM invoices i
-      JOIN orders o ON i.order_id = o.order_id
+      LEFT JOIN orders o ON i.order_id = o.order_id
       JOIN customers c ON i.customer_id = c.customer_id
+      LEFT JOIN (
+        SELECT p1.*
+        FROM payments p1
+        INNER JOIN (
+          SELECT invoice_id, MAX(payment_id) as max_pay_id
+          FROM payments
+          GROUP BY invoice_id
+        ) p2 ON p1.payment_id = p2.max_pay_id
+      ) p ON i.invoice_id = p.invoice_id
     `;
     const params = [];
     const conditions = [];
@@ -801,5 +822,81 @@ export const editInvoice = async (req, res, next) => {
     next(error);
   } finally {
     connection.release();
+  }
+};
+
+export const getAdminInvoices = async (req, res, next) => {
+  try {
+    await updateOverdueInvoices();
+
+    let query = `
+      SELECT 
+        i.*,
+        i.status AS payment_status,
+        i.invoice_date,
+        i.created_at AS invoice_created_at,
+        o.order_date, 
+        c.business_name, 
+        c.contact_person AS customer_name,
+        c.contact_person,
+        p.transaction_reference AS utr,
+        p.payment_method,
+        p.attachment_path AS receipt,
+        p.status AS verification_status
+      FROM invoices i
+      LEFT JOIN orders o ON i.order_id = o.order_id
+      JOIN customers c ON i.customer_id = c.customer_id
+      LEFT JOIN (
+        SELECT p1.*
+        FROM payments p1
+        INNER JOIN (
+          SELECT invoice_id, MAX(payment_id) as max_pay_id
+          FROM payments
+          GROUP BY invoice_id
+        ) p2 ON p1.payment_id = p2.max_pay_id
+      ) p ON i.invoice_id = p.invoice_id
+    `;
+    const params = [];
+    const conditions = [];
+
+    // Customer filter if passed in query
+    if (req.query.customerId) {
+      conditions.push('i.customer_id = ?');
+      params.push(req.query.customerId);
+    }
+
+    // Status filter
+    if (req.query.status) {
+      if (req.query.status === 'Outstanding') {
+        conditions.push("i.status IN ('Pending', 'Partially Paid', 'Overdue', 'Rejected')");
+      } else {
+        conditions.push('i.status = ?');
+        params.push(req.query.status);
+      }
+    }
+
+    // Search filter
+    if (req.query.search) {
+      conditions.push("(i.invoice_number LIKE ? OR i.order_id LIKE ? OR c.business_name LIKE ?)");
+      const term = `%${req.query.search}%`;
+      params.push(term, term, term);
+    }
+
+    // Date range filter
+    if (req.query.startDate && req.query.endDate) {
+      conditions.push("i.invoice_date BETWEEN ? AND ?");
+      params.push(req.query.startDate, req.query.endDate);
+    }
+
+    if (conditions.length > 0) {
+      query += ' WHERE ' + conditions.join(' AND ');
+    }
+
+    query += ' ORDER BY i.invoice_date DESC';
+
+    const [rows] = await db.query(query, params);
+    res.json(rows);
+  } catch (error) {
+    next(error);
   }
 };

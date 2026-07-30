@@ -34,7 +34,7 @@ export const DeliveriesPage = () => {
 
       // Load staff list to filter active delivery roles
       const staffRes = await staffService.get('/staff');
-      setStaffList(staffRes.data.filter(s => s.staff_role === 'DELIVERED_MANAGER' || s.staff_role === 'DELIVERY_MANAGER' || s.status === 'ACTIVE'));
+      setStaffList(staffRes.data.filter(s => s.staff_role === 'DELIVERY_MANAGER' && s.status === 'ACTIVE'));
     } catch (e) {
       console.error("Failed to load deliveries data", e);
     } finally {

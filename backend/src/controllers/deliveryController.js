@@ -17,6 +17,12 @@ export const getDeliveryList = async (req, res, next) => {
     `;
     const params = [];
 
+    const isFullAdmin = req.user.role === 'SUPER_ADMIN' || req.user.role === 'ADMIN' || req.user.admin_authority === 1;
+    if (req.user.role === 'DELIVERY_MANAGER' && !isFullAdmin) {
+      query += ' AND d.assigned_staff_id = ?';
+      params.push(req.user.staff_id);
+    }
+
     if (status) {
       query += ' AND d.delivery_status = ?';
       params.push(status);
@@ -66,31 +72,58 @@ export const assignDelivery = async (req, res, next) => {
     await connection.beginTransaction();
 
     const { id } = req.params; // Delivery ID
-    const { staffId } = req.body;
+    const { staffId, deliveryNotes, priority } = req.body;
 
-    // Verify staff exists and is active
+    // Fetch delivery details
+    const [delivery] = await connection.query(
+      'SELECT order_id, assigned_staff_id, delivery_status FROM deliveries WHERE delivery_id = ? FOR UPDATE',
+      [id]
+    );
+
+    if (delivery.length === 0) {
+      await connection.rollback();
+      return res.status(404).json({ message: 'Delivery record not found.' });
+    }
+
+    // Check if Order Manager is trying to re-assign an already assigned delivery
+    if (delivery[0].assigned_staff_id !== null && req.user.role === 'ORDER_MANAGER') {
+      await connection.rollback();
+      return res.status(400).json({ message: 'Forbidden: Delivery is already assigned and cannot be modified.' });
+    }
+
+    // Verify staff exists, is active, and is a DELIVERY_MANAGER
     const [staff] = await connection.query(
-      'SELECT staff_id, staff_name FROM staff WHERE staff_id = ? AND status = "ACTIVE"',
+      'SELECT staff_id, user_id, staff_name FROM staff WHERE staff_id = ? AND status = "ACTIVE" AND staff_role = "DELIVERY_MANAGER"',
       [staffId]
     );
 
     if (staff.length === 0) {
       await connection.rollback();
-      return res.status(404).json({ message: 'Active delivery staff not found.' });
+      return res.status(404).json({ message: 'Active Delivery Manager not found.' });
     }
 
     // Update delivery entry
     await connection.query(
-      'UPDATE deliveries SET assigned_staff_id = ?, delivery_status = "ASSIGNED" WHERE delivery_id = ?',
-      [staffId, id]
+      'UPDATE deliveries SET assigned_staff_id = ?, delivery_status = "ASSIGNED", delivery_notes = ?, priority = ? WHERE delivery_id = ?',
+      [staffId, deliveryNotes || null, priority || 'NORMAL', id]
     );
+
+    // Notify the assigned Delivery Manager
+    if (staff[0].user_id) {
+      await notificationService.createNotification(
+        staff[0].user_id,
+        'New Delivery Assigned',
+        `You have been assigned to deliver Order #${delivery[0].order_id}.`,
+        'INFO'
+      );
+    }
 
     await activityLogService.log(
       req,
       'Delivery',
       'Update',
       id,
-      `Assigned delivery route to staff: ${staff[0].staff_name} (ID ${staffId})`
+      `Assigned delivery route for Order #${delivery[0].order_id} to staff: ${staff[0].staff_name} (ID ${staffId})`
     );
 
     await connection.commit();

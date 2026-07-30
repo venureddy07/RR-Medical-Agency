@@ -16,8 +16,8 @@ export const deliveryService = {
     return response.data;
   },
 
-  async assign(id, staffId) {
-    const response = await api.put(`/deliveries/${id}/assign`, { staffId });
+  async assign(id, staffId, deliveryNotes, priority) {
+    const response = await api.put(`/deliveries/${id}/assign`, { staffId, deliveryNotes, priority });
     return response.data;
   },
 

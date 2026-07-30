@@ -110,45 +110,103 @@ function App() {
                   <Route path="dashboard" element={<AdminDashboard />} />
                   
                   {/* Medicine CRUD */}
-                  <Route path="medicines" element={<MedicinesPage />} />
-                  <Route path="medicines/add" element={<AddMedicinePage />} />
-                  <Route path="medicines/:id" element={<MedicineDetailsPage />} />
-                  <Route path="medicines/:id/edit" element={<AddMedicinePage />} />
+                  <Route path="medicines" element={
+                    <RoleRoute allowedRoles={['SUPER_ADMIN', 'ADMIN', 'INVENTORY_MANAGER']}>
+                      <MedicinesPage />
+                    </RoleRoute>
+                  } />
+                  <Route path="medicines/add" element={
+                    <RoleRoute allowedRoles={['SUPER_ADMIN', 'ADMIN', 'INVENTORY_MANAGER']}>
+                      <AddMedicinePage />
+                    </RoleRoute>
+                  } />
+                  <Route path="medicines/:id" element={
+                    <RoleRoute allowedRoles={['SUPER_ADMIN', 'ADMIN', 'INVENTORY_MANAGER']}>
+                      <MedicineDetailsPage />
+                    </RoleRoute>
+                  } />
+                  <Route path="medicines/:id/edit" element={
+                    <RoleRoute allowedRoles={['SUPER_ADMIN', 'ADMIN', 'INVENTORY_MANAGER']}>
+                      <AddMedicinePage />
+                    </RoleRoute>
+                  } />
                   
                   {/* Inventory & Expiry Heap */}
-                  <Route path="inventory" element={<InventoryPage />} />
-                  <Route path="inventory/expiry-alerts" element={<ExpiryAlertsPage />} />
+                  <Route path="inventory" element={
+                    <RoleRoute allowedRoles={['SUPER_ADMIN', 'ADMIN', 'INVENTORY_MANAGER']}>
+                      <InventoryPage />
+                    </RoleRoute>
+                  } />
+                  <Route path="inventory/expiry-alerts" element={
+                    <RoleRoute allowedRoles={['SUPER_ADMIN', 'ADMIN', 'INVENTORY_MANAGER']}>
+                      <ExpiryAlertsPage />
+                    </RoleRoute>
+                  } />
                   
                   {/* Orders Queues */}
-                  <Route path="orders" element={<OrdersPage />} />
-                  <Route path="orders/:id" element={<OrderDetailsPage />} />
+                  <Route path="orders" element={
+                    <RoleRoute allowedRoles={['SUPER_ADMIN', 'ADMIN', 'ORDER_MANAGER']}>
+                      <OrdersPage />
+                    </RoleRoute>
+                  } />
+                  <Route path="orders/:id" element={
+                    <RoleRoute allowedRoles={['SUPER_ADMIN', 'ADMIN', 'ORDER_MANAGER']}>
+                      <OrderDetailsPage />
+                    </RoleRoute>
+                  } />
                   
                   {/* B2B Customer Profiles */}
-                  <Route path="customers" element={<CustomersPage />} />
-                  <Route path="customers/pending" element={<PendingAccountsPage />} />
+                  <Route path="customers" element={
+                    <RoleRoute allowedRoles={['SUPER_ADMIN', 'ADMIN']}>
+                      <CustomersPage />
+                    </RoleRoute>
+                  } />
+                  <Route path="customers/pending" element={
+                    <RoleRoute allowedRoles={['SUPER_ADMIN', 'ADMIN']}>
+                      <PendingAccountsPage />
+                    </RoleRoute>
+                  } />
                   
                   {/* Deliveries & Dijkstra Solver */}
-                  <Route path="deliveries" element={<DeliveriesPage />} />
-                  <Route path="deliveries/routes" element={<DeliveryRoutesPage />} />
+                  <Route path="deliveries" element={
+                    <RoleRoute allowedRoles={['SUPER_ADMIN', 'ADMIN', 'DELIVERY_MANAGER']}>
+                      <DeliveriesPage />
+                    </RoleRoute>
+                  } />
+                  <Route path="deliveries/routes" element={
+                    <RoleRoute allowedRoles={['SUPER_ADMIN', 'ADMIN', 'DELIVERY_MANAGER']}>
+                      <DeliveryRoutesPage />
+                    </RoleRoute>
+                  } />
                   
                   {/* Reports & Sorting */}
                   <Route path="reports" element={<ReportsPage />} />
                   
                   {/* Admin Logs, Staff Security & Settings */}
                   <Route path="notifications" element={<NotificationsPage />} />
-                  <Route path="staff" element={<StaffPage />} />
+                  <Route path="staff" element={
+                    <RoleRoute allowedRoles={['SUPER_ADMIN', 'ADMIN']}>
+                      <StaffPage />
+                    </RoleRoute>
+                  } />
                   <Route path="settings" element={<AdminSettingsPage />} />
-                  <Route path="activity-logs" element={<ActivityLogsPage />} />
-                  <Route path="payments" element={<AdminPaymentsPage />} />
+                  <Route path="activity-logs" element={
+                    <RoleRoute allowedRoles={['SUPER_ADMIN', 'ADMIN']}>
+                      <ActivityLogsPage />
+                    </RoleRoute>
+                  } />
+                  <Route path="payments" element={
+                    <RoleRoute allowedRoles={['SUPER_ADMIN', 'ADMIN', 'ACCOUNTS_MANAGER']}>
+                      <AdminPaymentsPage />
+                    </RoleRoute>
+                  } />
                   <Route path="support" element={<AdminSupportPage />} />
                   
                   {/* Contact Messages (Restricted to SUPER_ADMIN, ADMIN, and Manager roles) */}
                   <Route 
                     path="contact-messages" 
                     element={
-                      <RoleRoute allowedRoles={['SUPER_ADMIN', 'ADMIN', 'ORDER_MANAGER', 'INVENTORY_MANAGER', 'DELIVERY_MANAGER']}>
-                        <ContactMessagesPage />
-                      </RoleRoute>
+                      <ContactMessagesPage />
                     } 
                   />
                   

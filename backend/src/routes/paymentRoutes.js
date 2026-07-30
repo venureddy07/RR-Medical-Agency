@@ -15,7 +15,8 @@ import {
   verifyPayment,
   getPendingVerifications,
   createInvoice,
-  editInvoice
+  editInvoice,
+  getAdminInvoices
 } from '../controllers/paymentController.js';
 import protect from '../middleware/authMiddleware.js';
 import authorize from '../middleware/roleMiddleware.js';
@@ -75,5 +76,6 @@ router.get('/pending', authorize('SUPER_ADMIN', 'ADMIN', 'ACCOUNTS_MANAGER'), ge
 router.put('/verify/:paymentId', authorize('SUPER_ADMIN', 'ADMIN', 'ACCOUNTS_MANAGER'), verifyPayment);
 router.post('/invoices', authorize('SUPER_ADMIN', 'ADMIN', 'ACCOUNTS_MANAGER'), validateBody(['customerId', 'totalAmount']), createInvoice);
 router.put('/invoices/:id', authorize('SUPER_ADMIN', 'ADMIN', 'ACCOUNTS_MANAGER'), editInvoice);
+router.get('/admin/invoices', authorize('SUPER_ADMIN', 'ADMIN', 'ACCOUNTS_MANAGER'), getAdminInvoices);
 
 export default router;

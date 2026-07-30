@@ -6,6 +6,11 @@ export const customerService = {
     return response.data;
   },
 
+  async getAllCustomers() {
+    const response = await api.get('/customers/active');
+    return response.data;
+  },
+
   async getById(id) {
     const response = await api.get(`/customers/${id}`);
     return response.data;

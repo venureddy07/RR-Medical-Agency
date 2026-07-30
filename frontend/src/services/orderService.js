@@ -11,6 +11,11 @@ export const orderService = {
     return response.data;
   },
 
+  async getCustomerOrders(customerId) {
+    const response = await api.get(`/orders/customer/${customerId}`);
+    return response.data;
+  },
+
   async getById(id) {
     const response = await api.get(`/orders/${id}`);
     return response.data;

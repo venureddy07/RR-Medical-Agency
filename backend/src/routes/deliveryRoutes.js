@@ -13,12 +13,11 @@ import validateBody from '../middleware/validationMiddleware.js';
 const router = express.Router();
 
 router.use(protect);
-router.use(authorize('SUPER_ADMIN', 'ADMIN', 'DELIVERY_MANAGER'));
 
-router.get('/', getDeliveryList);
-router.get('/nodes-edges', getNodesAndEdges);
-router.get('/solve-route', getRouteSolver);
-router.put('/:id/assign', validateBody(['staffId']), assignDelivery);
-router.put('/:id/status', validateBody(['status']), updateDeliveryStatus);
+router.get('/', authorize('SUPER_ADMIN', 'ADMIN', 'DELIVERY_MANAGER', 'ORDER_MANAGER'), getDeliveryList);
+router.get('/nodes-edges', authorize('SUPER_ADMIN', 'ADMIN', 'DELIVERY_MANAGER'), getNodesAndEdges);
+router.get('/solve-route', authorize('SUPER_ADMIN', 'ADMIN', 'DELIVERY_MANAGER'), getRouteSolver);
+router.put('/:id/assign', authorize('SUPER_ADMIN', 'ADMIN', 'DELIVERY_MANAGER', 'ORDER_MANAGER'), validateBody(['staffId']), assignDelivery);
+router.put('/:id/status', authorize('SUPER_ADMIN', 'ADMIN', 'DELIVERY_MANAGER'), validateBody(['status']), updateDeliveryStatus);
 
 export default router;

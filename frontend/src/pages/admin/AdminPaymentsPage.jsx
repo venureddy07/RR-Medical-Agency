@@ -11,6 +11,7 @@ import {
 } from 'recharts';
 import paymentService from '../../services/paymentService.js';
 import customerService from '../../services/customerService.js';
+import orderService from '../../services/orderService.js';
 import { formatCurrency } from '../../utils/formatCurrency.js';
 import { formatDate } from '../../utils/formatDate.js';
 import StatusBadge from '../../components/ui/StatusBadge.jsx';
@@ -25,6 +26,8 @@ export const AdminPaymentsPage = () => {
   const { user } = useContext(AuthContext);
   const [invoices, setInvoices] = useState([]);
   const [customers, setCustomers] = useState([]);
+  const [customerOrders, setCustomerOrders] = useState([]);
+  const [isCustomerOrdersLoading, setIsCustomerOrdersLoading] = useState(false);
   const [reportsData, setReportsData] = useState(null);
   
   const [searchParams] = useSearchParams();
@@ -98,6 +101,24 @@ export const AdminPaymentsPage = () => {
   const [isCreatingInvoice, setIsCreatingInvoice] = useState(false);
   const [isEditingInvoice, setIsEditingInvoice] = useState(false);
 
+  const handleSelectCustomerForInvoice = async (custId) => {
+    setCreateForm(prev => ({ ...prev, customerId: custId, orderId: '' }));
+    if (!custId) {
+      setCustomerOrders([]);
+      return;
+    }
+    setIsCustomerOrdersLoading(true);
+    try {
+      const ordersList = await orderService.getCustomerOrders(custId);
+      setCustomerOrders(ordersList || []);
+    } catch (e) {
+      console.error("Failed to load customer orders", e);
+      setCustomerOrders([]);
+    } finally {
+      setIsCustomerOrdersLoading(false);
+    }
+  };
+
   const handleCreateInvoiceSubmit = async (e) => {
     e.preventDefault();
     setIsCreatingInvoice(true);
@@ -112,6 +133,9 @@ export const AdminPaymentsPage = () => {
       });
       setCreateInvoiceOpen(false);
       fetchAdminPaymentsData();
+      if (selectedCustomerId) {
+        handleFetchLedger(selectedCustomerId);
+      }
       alert("Manual invoice created successfully.");
     } catch (err) {
       alert(err.response?.data?.message || "Failed to create manual invoice.");
@@ -144,6 +168,9 @@ export const AdminPaymentsPage = () => {
       });
       setEditInvoiceOpen(false);
       fetchAdminPaymentsData();
+      if (selectedCustomerId) {
+        handleFetchLedger(selectedCustomerId);
+      }
       alert("Invoice updated successfully.");
     } catch (err) {
       alert(err.response?.data?.message || "Failed to update invoice.");
@@ -155,7 +182,7 @@ export const AdminPaymentsPage = () => {
   const fetchAdminPaymentsData = async () => {
     try {
       setIsLoading(true);
-      const invoicesList = await paymentService.getInvoices();
+      const invoicesList = await paymentService.getAdminInvoices();
       setInvoices(invoicesList);
 
       const custs = await customerService.getAllCustomers();
@@ -260,6 +287,9 @@ export const AdminPaymentsPage = () => {
       setRecordPaymentOpen(false);
       setInvoiceDetailsOpen(false);
       fetchAdminPaymentsData();
+      if (selectedCustomerId) {
+        handleFetchLedger(selectedCustomerId);
+      }
       alert("Collection payment successfully recorded against invoice.");
     } catch (err) {
       alert(err.response?.data?.message || "Failed to record payment.");
@@ -457,11 +487,13 @@ export const AdminPaymentsPage = () => {
   const filteredInvoices = React.useMemo(() => {
     return invoices.filter(i => {
       if (filterCustomer && String(i.customer_id) !== String(filterCustomer)) return false;
+      if (filterStatus) {
         if (filterStatus === 'Outstanding') {
           if (!['Pending', 'Partially Paid', 'Overdue', 'Rejected'].includes(i.status)) return false;
         } else if (i.status !== filterStatus) {
           return false;
         }
+      }
       if (filterStartDate && filterEndDate) {
         const date = new Date(i.invoice_date);
         const start = new Date(filterStartDate);
@@ -490,6 +522,11 @@ export const AdminPaymentsPage = () => {
       { name: '90+ Days Late', value: parseFloat(aging.aging_90_plus || 0), color: '#7F1D1D' }
     ].filter(item => item.value > 0);
   }, [reportsData]);
+
+  const customerInvoices = React.useMemo(() => {
+    if (!selectedCustomerId) return [];
+    return invoices.filter(i => String(i.customer_id) === String(selectedCustomerId));
+  }, [invoices, selectedCustomerId]);
 
   if (!user) {
     return (
@@ -604,7 +641,7 @@ export const AdminPaymentsPage = () => {
               >
                 <option value="">All Customers</option>
                 {customers.map(c => (
-                  <option key={c.customer_id} value={c.customer_id}>{c.business_name}</option>
+                  <option key={c.customer_id} value={c.customer_id}>{c.business_name} ({c.customer_code || 'N/A'})</option>
                 ))}
               </select>
             </div>
@@ -769,7 +806,7 @@ export const AdminPaymentsPage = () => {
               >
                 <option value="">-- Choose B2B Customer --</option>
                 {customers.map(c => (
-                  <option key={c.customer_id} value={c.customer_id}>{c.business_name} ({c.contact_person})</option>
+                  <option key={c.customer_id} value={c.customer_id}>{c.business_name} ({c.customer_code || 'N/A'})</option>
                 ))}
               </select>
             </div>
@@ -801,68 +838,153 @@ export const AdminPaymentsPage = () => {
                   </div>
                 </div>
 
-                {/* Ledger entries list */}
-                <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden shadow-sm space-y-4 p-5">
-                  <div className="flex justify-between items-center flex-wrap gap-4 border-b border-slate-100 pb-3">
-                    <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100">Running Account Statement Rows</h3>
-                    {ledgerData.ledger?.length > 0 && (
-                      <button 
-                        onClick={() => {
-                          const headers = ['Date', 'Description', 'Debit', 'Credit', 'Balance\n'];
-                          const csvRows = ledgerData.ledger.map(row => 
-                            `"${new Date(row.date).toLocaleString()}","${row.description}",${row.debit},${row.credit},${row.balance}`
-                          );
-                          const csvContent = headers.join(',') + csvRows.join('\n');
-                          const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-                          const url = URL.createObjectURL(blob);
-                          const link = document.createElement("a");
-                          link.setAttribute("href", url);
-                          link.setAttribute("download", `Ledger_Statement_${ledgerData.customer?.business_name?.replace(/\s+/g, '_')}.csv`);
-                          document.body.appendChild(link);
-                          link.click();
-                          document.body.removeChild(link);
-                        }}
-                        className="flex items-center gap-1 text-[11px] text-brand-blue font-bold hover:underline"
-                      >
-                        <Download className="h-3 w-3" /> Export Ledger CSV
-                      </button>
-                    )}
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                  {/* Left Col: Ledger Entries */}
+                  <div className="lg:col-span-2 space-y-6">
+                    <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden shadow-sm space-y-4 p-5">
+                      <div className="flex justify-between items-center flex-wrap gap-4 border-b border-slate-100 pb-3">
+                        <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100">Running Account Statement Rows</h3>
+                        {ledgerData.ledger?.length > 0 && (
+                          <button 
+                            onClick={() => {
+                              const headers = ['Date', 'Description', 'Debit', 'Credit', 'Balance\n'];
+                              const csvRows = ledgerData.ledger.map(row => 
+                                `"${new Date(row.date).toLocaleString()}","${row.description}",${row.debit},${row.credit},${row.balance}`
+                              );
+                              const csvContent = headers.join(',') + csvRows.join('\n');
+                              const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+                              const url = URL.createObjectURL(blob);
+                              const link = document.createElement("a");
+                              link.setAttribute("href", url);
+                              link.setAttribute("download", `Ledger_Statement_${ledgerData.customer?.business_name?.replace(/\s+/g, '_')}.csv`);
+                              document.body.appendChild(link);
+                              link.click();
+                              document.body.removeChild(link);
+                            }}
+                            className="flex items-center gap-1 text-[11px] text-brand-blue font-bold hover:underline"
+                          >
+                            <Download className="h-3 w-3" /> Export Ledger CSV
+                          </button>
+                        )}
+                      </div>
+
+                      {ledgerData.ledger?.length === 0 ? (
+                        <p className="text-xs text-slate-400 italic text-center py-10">No statement history entries found for this customer.</p>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left text-xs border-collapse">
+                            <thead>
+                              <tr className="bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-700 text-slate-500 font-bold uppercase tracking-wider">
+                                <th className="px-6 py-4">Transaction Date</th>
+                                <th className="px-6 py-4">Details Description</th>
+                                <th className="px-6 py-4 text-right">Debit (Amount Invoiced)</th>
+                                <th className="px-6 py-4 text-right">Credit (Collected)</th>
+                                <th className="px-6 py-4 text-right">Running Balance</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 dark:divide-slate-750">
+                              {ledgerData.ledger.map((entry) => (
+                                <tr key={entry.ledger_id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40 transition-colors">
+                                  <td className="px-6 py-4 text-slate-500">{formatDate(entry.date)}</td>
+                                  <td className="px-6 py-4 font-semibold text-slate-700 dark:text-slate-350">{entry.description}</td>
+                                  <td className="px-6 py-4 text-right font-medium text-rose-600">
+                                    {parseFloat(entry.debit) > 0 ? `+${formatCurrency(parseFloat(entry.debit))}` : '-'}
+                                  </td>
+                                  <td className="px-6 py-4 text-right font-medium text-emerald-600">
+                                    {parseFloat(entry.credit) > 0 ? `-${formatCurrency(parseFloat(entry.credit))}` : '-'}
+                                  </td>
+                                  <td className="px-6 py-4 text-right font-bold text-slate-800 dark:text-slate-100">
+                                    {formatCurrency(parseFloat(entry.balance))}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
                   </div>
 
-                  {ledgerData.ledger?.length === 0 ? (
-                    <p className="text-xs text-slate-400 italic text-center py-10">No statement history entries found for this customer.</p>
-                  ) : (
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left text-xs border-collapse">
-                        <thead>
-                          <tr className="bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-700 text-slate-500 font-bold uppercase tracking-wider">
-                            <th className="px-6 py-4">Transaction Date</th>
-                            <th className="px-6 py-4">Details Description</th>
-                            <th className="px-6 py-4 text-right">Debit (Amount Invoiced)</th>
-                            <th className="px-6 py-4 text-right">Credit (Collected)</th>
-                            <th className="px-6 py-4 text-right">Running Balance</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100 dark:divide-slate-750">
-                          {ledgerData.ledger.map((entry) => (
-                            <tr key={entry.ledger_id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40 transition-colors">
-                              <td className="px-6 py-4 text-slate-500">{formatDate(entry.date)}</td>
-                              <td className="px-6 py-4 font-semibold text-slate-700 dark:text-slate-300">{entry.description}</td>
-                              <td className="px-6 py-4 text-right font-medium text-rose-600">
-                                {parseFloat(entry.debit) > 0 ? `+${formatCurrency(parseFloat(entry.debit))}` : '-'}
-                              </td>
-                              <td className="px-6 py-4 text-right font-medium text-emerald-600">
-                                {parseFloat(entry.credit) > 0 ? `-${formatCurrency(parseFloat(entry.credit))}` : '-'}
-                              </td>
-                              <td className="px-6 py-4 text-right font-bold text-slate-800 dark:text-slate-100">
-                                {formatCurrency(parseFloat(entry.balance))}
-                              </td>
-                            </tr>
+                  {/* Right Col: Invoice & Payment Breakdown */}
+                  <div className="space-y-6">
+                    {/* Invoices breakdown card */}
+                    <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5 shadow-sm space-y-4">
+                      <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100 pb-2 border-b border-slate-100">B2B Invoice Breakdown</h3>
+                      
+                      {/* Overdue Invoices List */}
+                      <div className="space-y-2">
+                        <span className="text-[10px] font-bold text-red-500 uppercase tracking-wider">Overdue Invoices ({customerInvoices.filter(i => i.status === 'Overdue').length})</span>
+                        {customerInvoices.filter(i => i.status === 'Overdue').length === 0 ? (
+                          <p className="text-[10px] text-slate-400 italic">No overdue invoices.</p>
+                        ) : (
+                          <div className="space-y-1">
+                            {customerInvoices.filter(i => i.status === 'Overdue').map(i => (
+                              <div key={i.invoice_id} className="flex justify-between text-xs py-1 border-b border-dashed border-slate-150">
+                                <span className="font-semibold text-slate-700 dark:text-slate-350">{i.invoice_number}</span>
+                                <span className="font-bold text-red-650">{formatCurrency(parseFloat(i.balance_amount))}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Partially Paid Invoices List */}
+                      <div className="space-y-2 mt-4">
+                        <span className="text-[10px] font-bold text-indigo-500 uppercase tracking-wider">Partial Payments ({customerInvoices.filter(i => i.status === 'Partially Paid').length})</span>
+                        {customerInvoices.filter(i => i.status === 'Partially Paid').length === 0 ? (
+                          <p className="text-[10px] text-slate-400 italic">No partially paid invoices.</p>
+                        ) : (
+                          <div className="space-y-1">
+                            {customerInvoices.filter(i => i.status === 'Partially Paid').map(i => (
+                              <div key={i.invoice_id} className="flex justify-between text-xs py-1 border-b border-dashed border-slate-150">
+                                <span className="font-semibold text-slate-700 dark:text-slate-350">{i.invoice_number}</span>
+                                <span className="font-bold text-indigo-600">{formatCurrency(parseFloat(i.balance_amount))} left</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Invoice History List */}
+                      <div className="space-y-2 mt-4">
+                        <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">All Customer Invoices ({customerInvoices.length})</span>
+                        <div className="max-h-40 overflow-y-auto space-y-1 pr-1">
+                          {customerInvoices.map(i => (
+                            <div key={i.invoice_id} className="flex justify-between items-center text-xs py-1.5 border-b border-slate-100">
+                              <div>
+                                <span className="font-semibold text-slate-700 dark:text-slate-350">{i.invoice_number}</span>
+                                <span className="text-[9px] text-slate-400 block">{new Date(i.invoice_date).toLocaleDateString()}</span>
+                              </div>
+                              <div className="text-right">
+                                <span className="font-bold text-slate-800 dark:text-slate-200 block">{formatCurrency(parseFloat(i.total_amount))}</span>
+                                <span className="text-[9px] text-slate-450 block font-semibold">{i.status}</span>
+                              </div>
+                            </div>
                           ))}
-                        </tbody>
-                      </table>
+                        </div>
+                      </div>
                     </div>
-                  )}
+
+                    {/* Payment History card */}
+                    <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5 shadow-sm space-y-3">
+                      <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100 pb-2 border-b border-slate-100">Recent Collections Payment History</h3>
+                      <div className="max-h-48 overflow-y-auto space-y-2 pr-1">
+                        {ledgerData.ledger?.filter(l => parseFloat(l.credit) > 0).length === 0 ? (
+                          <p className="text-xs text-slate-400 italic text-center py-4">No recent payments recorded.</p>
+                        ) : (
+                          ledgerData.ledger?.filter(l => parseFloat(l.credit) > 0).map((l, index) => (
+                            <div key={index} className="flex justify-between items-center text-xs py-1.5 border-b border-slate-100">
+                              <div>
+                                <span className="font-semibold text-slate-700 dark:text-slate-300 block">{l.description}</span>
+                                <span className="text-[9px] text-slate-400 block">{new Date(l.date).toLocaleDateString()}</span>
+                              </div>
+                              <span className="font-bold text-emerald-600">-{formatCurrency(parseFloat(l.credit))}</span>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
             ) : null
@@ -908,7 +1030,7 @@ export const AdminPaymentsPage = () => {
                     >
                       <option value="">Select B2B Customer...</option>
                       {customers.map(c => (
-                        <option key={c.customer_id} value={c.customer_id}>{c.business_name}</option>
+                        <option key={c.customer_id} value={c.customer_id}>{c.business_name} ({c.customer_code || 'N/A'})</option>
                       ))}
                     </select>
                   )}
@@ -1564,14 +1686,42 @@ export const AdminPaymentsPage = () => {
                 <select
                   required
                   value={createForm.customerId}
-                  onChange={(e) => setCreateForm({ ...createForm, customerId: e.target.value })}
+                  onChange={(e) => handleSelectCustomerForInvoice(e.target.value)}
                   className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-slate-50 font-semibold"
                 >
                   <option value="">Choose B2B Customer...</option>
                   {customers.map(c => (
-                    <option key={c.customer_id} value={c.customer_id}>{c.business_name} ({c.contact_person})</option>
+                    <option key={c.customer_id} value={c.customer_id}>{c.business_name} ({c.customer_code || 'N/A'})</option>
                   ))}
                 </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-500 mb-1 uppercase tracking-wider">Select B2B Order (Optional)</label>
+                <select
+                  value={createForm.orderId || ''}
+                  onChange={(e) => {
+                    const ordId = e.target.value;
+                    const selectedOrd = customerOrders.find(o => String(o.order_id) === String(ordId));
+                    setCreateForm(prev => ({
+                      ...prev,
+                      orderId: ordId,
+                      totalAmount: selectedOrd ? selectedOrd.total_amount : prev.totalAmount
+                    }));
+                  }}
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-slate-50 font-semibold font-mono"
+                  disabled={!createForm.customerId || isCustomerOrdersLoading}
+                >
+                  <option value="">-- Choose Order (No link) --</option>
+                  {customerOrders.map(o => (
+                    <option key={o.order_id} value={o.order_id}>
+                      Order #{o.order_id} - {new Date(o.order_date).toLocaleDateString()} - {formatCurrency(parseFloat(o.total_amount))} ({o.status})
+                    </option>
+                  ))}
+                </select>
+                {isCustomerOrdersLoading && (
+                  <p className="text-[10px] text-blue-550 animate-pulse mt-1">Loading customer orders...</p>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-3">
