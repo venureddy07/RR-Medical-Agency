@@ -56,6 +56,7 @@ export const UserOrderDetails = ({ orderId }) => {
   }
 
   const { order, items, allocations, timeline } = data;
+  const complimentaryItems = items ? items.filter(item => item.is_complimentary === 1) : [];
 
   // Stepper helper
   const steps = [
@@ -161,20 +162,53 @@ export const UserOrderDetails = ({ orderId }) => {
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-600 font-medium">
               {items.map((item) => (
-                <tr key={item.order_item_id}>
+                <tr key={item.order_item_id} className={item.is_complimentary === 1 ? "bg-emerald-50/45" : ""}>
                   <td className="px-4 py-3">
-                    <span className="font-bold text-slate-700">{item.medicine_name}</span>
-                    <span className="block text-[10px] text-slate-400">{item.brand_name} • {item.pack_type}</span>
+                    <span className="font-bold text-slate-700 block flex items-center gap-1.5">
+                      {item.medicine_name}
+                      {item.is_complimentary === 1 && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                          🎁 Gifted
+                        </span>
+                      )}
+                    </span>
+                    <span className="block text-[10px] text-slate-400">
+                      {item.is_complimentary === 1 ? `Reason: ${item.offer_reason || 'Loyal Customer'}` : `${item.brand_name} • ${item.pack_type}`}
+                    </span>
                   </td>
                   <td className="px-4 py-3">{formatCurrency(item.unit_price)}</td>
                   <td className="px-4 py-3 font-semibold">{item.quantity} Packs</td>
                   <td className="px-4 py-3">{item.gst_percentage}%</td>
-                  <td className="px-4 py-3 text-right font-bold text-slate-700">{formatCurrency(item.subtotal)}</td>
+                  <td className="px-4 py-3 text-right font-bold text-slate-700">
+                    {item.is_complimentary === 1 ? (
+                      <span className="text-emerald-750 font-bold">₹0.00</span>
+                    ) : (
+                      formatCurrency(item.subtotal)
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+
+        {complimentaryItems.length > 0 && (
+          <div className="bg-emerald-50 border-2 border-emerald-250 rounded-2xl p-5 mt-4">
+            <h4 className="text-xs font-bold text-emerald-900 flex items-center gap-1.5 mb-2">
+              🎁 Complimentary Products Added
+            </h4>
+            <div className="space-y-1 text-xs text-slate-700 font-semibold">
+              {complimentaryItems.map((item) => (
+                <div key={item.order_item_id}>
+                  • {item.quantity} Packs {item.medicine_name} FREE ({item.offer_reason || 'Loyal Customer'})
+                </div>
+              ))}
+            </div>
+            <p className="text-[10px] text-emerald-600 mt-3.5 font-bold italic">
+              Thank you for choosing RR Medical Agency.
+            </p>
+          </div>
+        )}
       </div>
 
       {/* FEFO Allocation timeline */}
@@ -363,16 +397,31 @@ export const UserOrderDetails = ({ orderId }) => {
                     const expiry = itemAlloc.map(a => a.expiry_date ? a.expiry_date.split('T')[0] : '').filter(Boolean).join(', ') || 'N/A';
 
                     return (
-                      <tr key={item.order_item_id}>
+                      <tr key={item.order_item_id} className={item.is_complimentary === 1 ? "bg-emerald-50/45" : ""}>
                         <td className="px-4 py-3">
-                          <span className="font-bold text-slate-800 block">{item.medicine_name}</span>
-                          <span className="block text-[10px] text-slate-400">{item.brand_name}</span>
+                          <span className="font-bold text-slate-800 block flex items-center gap-1.5">
+                            {item.medicine_name}
+                            {item.is_complimentary === 1 && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                🎁 Gifted
+                              </span>
+                            )}
+                          </span>
+                          <span className="block text-[10px] text-slate-400">
+                            {item.is_complimentary === 1 ? `Reason: ${item.offer_reason || 'Loyal Customer'}` : item.brand_name}
+                          </span>
                         </td>
                         <td className="px-4 py-3 font-mono text-xs">{batchNo}</td>
                         <td className="px-4 py-3 font-mono text-xs text-slate-500">{expiry}</td>
                         <td className="px-4 py-3 text-center">{item.quantity} Packs</td>
-                        <td className="px-4 py-3">{formatCurrency(item.unit_price)}</td>
-                        <td className="px-4 py-3 text-right font-bold text-slate-800">{formatCurrency(item.subtotal)}</td>
+                        <td className="px-4 py-3">{item.is_complimentary === 1 ? "₹0.00" : formatCurrency(item.unit_price)}</td>
+                        <td className="px-4 py-3 text-right font-bold text-slate-800">
+                          {item.is_complimentary === 1 ? (
+                            <span className="text-emerald-750 font-bold">₹0.00</span>
+                          ) : (
+                            formatCurrency(item.subtotal)
+                          )}
+                        </td>
                       </tr>
                     );
                   })}

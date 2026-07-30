@@ -24,7 +24,11 @@ export const AddMedicinePage = () => {
     wholesalePrice: '',
     minimumOrderQuantity: 10,
     minimumStockLevel: 50,
-    status: 'AVAILABLE'
+    status: 'AVAILABLE',
+    packSize: 20,
+    unitsPerStrip: 15,
+    purchasePriceStrip: '',
+    sellingPriceStrip: ''
   });
 
   const [isLoading, setIsLoading] = useState(false);
@@ -51,7 +55,11 @@ export const AddMedicinePage = () => {
             wholesalePrice: parseFloat(data.wholesale_price),
             minimumOrderQuantity: parseInt(data.minimum_order_quantity),
             minimumStockLevel: parseInt(data.minimum_stock_level),
-            status: data.status
+            status: data.status,
+            packSize: parseInt(data.pack_size) || 20,
+            unitsPerStrip: parseInt(data.units_per_strip) || 15,
+            purchasePriceStrip: parseFloat(data.purchase_price_strip) || 0.00,
+            sellingPriceStrip: parseFloat(data.selling_price_strip) || 0.00
           });
         } catch (e) {
           console.error("Failed to load medicine info", e);
@@ -63,6 +71,21 @@ export const AddMedicinePage = () => {
       loadMedicineDetails();
     }
   }, [id, isEditMode]);
+
+  // Auto-calculate strip prices when pack size or pack prices change
+  useEffect(() => {
+    const packSizeNum = parseInt(formData.packSize) || 0;
+    if (packSizeNum > 0) {
+      const defaultPurPriceStrip = parseFloat((formData.purchasePrice / packSizeNum).toFixed(2)) || 0;
+      const defaultSellPriceStrip = parseFloat((formData.wholesalePrice / packSizeNum).toFixed(2)) || 0;
+      
+      setFormData(prev => ({
+        ...prev,
+        purchasePriceStrip: prev.purchasePriceStrip !== '' ? prev.purchasePriceStrip : defaultPurPriceStrip,
+        sellingPriceStrip: prev.sellingPriceStrip !== '' ? prev.sellingPriceStrip : defaultSellPriceStrip
+      }));
+    }
+  }, [formData.purchasePrice, formData.wholesalePrice, formData.packSize]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -225,6 +248,69 @@ export const AddMedicinePage = () => {
               required
               value={formData.gstPercentage}
               onChange={(e) => setFormData({ ...formData, gstPercentage: parseFloat(e.target.value) })}
+              className="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-xs focus:ring-1 focus:ring-brand-accent bg-slate-50 font-medium"
+            />
+          </div>
+
+          {/* Pack Size (Strips per Pack) */}
+          <div>
+            <label className="block mb-1 text-slate-500">Pack Size (Strips per Pack)</label>
+            <input
+              type="number"
+              required
+              min="1"
+              value={formData.packSize}
+              onChange={(e) => setFormData({ ...formData, packSize: parseInt(e.target.value) || 0 })}
+              className="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-xs focus:ring-1 focus:ring-brand-accent bg-slate-50 font-medium"
+            />
+          </div>
+
+          {/* Units Per Strip */}
+          <div>
+            <label className="block mb-1 text-slate-500">Units Per Strip (Tablets/Capsules)</label>
+            <input
+              type="number"
+              required
+              min="1"
+              value={formData.unitsPerStrip}
+              onChange={(e) => setFormData({ ...formData, unitsPerStrip: parseInt(e.target.value) || 0 })}
+              className="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-xs focus:ring-1 focus:ring-brand-accent bg-slate-50 font-medium"
+            />
+          </div>
+
+          {/* Total Units */}
+          <div>
+            <label className="block mb-1 text-slate-500">Total Units per Pack (Auto calculated)</label>
+            <input
+              type="text"
+              readOnly
+              value={(parseInt(formData.packSize) || 0) * (parseInt(formData.unitsPerStrip) || 0)}
+              className="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-xs bg-slate-100 font-bold text-slate-700 cursor-not-allowed"
+            />
+          </div>
+
+          {/* Purchase Price per Strip */}
+          <div>
+            <label className="block mb-1 text-slate-500">Purchase Price per Strip (₹)</label>
+            <input
+              type="number"
+              step="0.0001"
+              required
+              value={formData.purchasePriceStrip}
+              onChange={(e) => setFormData({ ...formData, purchasePriceStrip: e.target.value })}
+              className="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-xs focus:ring-1 focus:ring-brand-accent bg-slate-50 font-medium"
+            />
+          </div>
+
+          {/* Selling Price per Strip */}
+          <div>
+            <label className="block mb-1 text-slate-500">Selling Price per Strip (₹)</label>
+            <input
+              type="number"
+              step="0.0001"
+              required
+              value={formData.sellingPriceStrip}
+              onChange={(e) => setFormData({ ...formData, sellingPriceStrip: e.target.value })}
               className="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-xs focus:ring-1 focus:ring-brand-accent bg-slate-50 font-medium"
             />
           </div>

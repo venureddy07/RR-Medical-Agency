@@ -15,6 +15,7 @@ import activityLogRoutes from './routes/activityLogRoutes.js';
 import contactRoutes from './routes/contactRoutes.js';
 import paymentRoutes from './routes/paymentRoutes.js';
 import supportRoutes from './routes/supportRoutes.js';
+import offerRoutes from './routes/offerRoutes.js';
 
 import errorHandler from './middleware/errorMiddleware.js';
 
@@ -43,6 +44,7 @@ app.use('/api/activity-logs', activityLogRoutes);
 app.use('/api/contacts', contactRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/support', supportRoutes);
+app.use('/api/offers', offerRoutes);
 
 // Base route
 app.get('/', (req, res) => {

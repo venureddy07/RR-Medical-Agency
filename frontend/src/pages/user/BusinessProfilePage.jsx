@@ -2,8 +2,10 @@ import React, { useEffect, useState } from 'react';
 import { ShieldCheck, User, Save, Lock } from 'lucide-react';
 import customerService from '../../services/customerService.js';
 import authService from '../../services/authService.js';
+import paymentService from '../../services/paymentService.js';
 import useAuth from '../../hooks/useAuth.js';
 import Button from '../../components/ui/Button.jsx';
+import { formatCurrency } from '../../utils/formatCurrency.js';
 
 export const BusinessProfilePage = () => {
   const { user } = useAuth();
@@ -25,12 +27,22 @@ export const BusinessProfilePage = () => {
   const [isSaving, setIsSaving] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [outstandingBalance, setOutstandingBalance] = useState(0);
 
   const fetchProfile = async () => {
     try {
       setIsLoading(true);
       const data = await authService.getMe();
       setProfile(data.user.details);
+      
+      const invs = await paymentService.getInvoices();
+      const outstanding = invs.reduce((sum, inv) => {
+        if (inv.status !== 'Paid' && inv.status !== 'Cancelled') {
+          return sum + parseFloat(inv.balance_amount);
+        }
+        return sum;
+      }, 0);
+      setOutstandingBalance(outstanding);
     } catch (e) {
       console.error("Failed to load business profile", e);
       setErrorMsg("Failed to load profile details.");
@@ -131,6 +143,59 @@ export const BusinessProfilePage = () => {
           <p className="text-[10px] text-slate-400">
             * Verified drug license and GST numbers are locked. Contact RR MEDICAL AGENCY administrator to update verified business information.
           </p>
+        </div>
+
+        {/* Credit & Account Status Dashboard */}
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-4">
+          <h3 className="text-sm font-bold text-slate-800 border-b border-slate-100 pb-3 flex items-center gap-2">
+            <ShieldCheck className="h-4.5 w-4.5 text-emerald-500" />
+            <span>B2B Credit & Account Performance</span>
+          </h3>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+            <div className="bg-slate-50 border border-slate-100 rounded-xl p-3">
+              <span className="text-slate-400 font-semibold block mb-0.5">Credit Line / Limit</span>
+              <span className="font-bold text-slate-855 text-sm">{formatCurrency(parseFloat(profile.credit_limit || 0))}</span>
+            </div>
+
+            <div className="bg-slate-50 border border-slate-100 rounded-xl p-3">
+              <span className="text-slate-400 font-semibold block mb-0.5">Outstanding Balance</span>
+              <span className="font-bold text-rose-500 text-sm">{formatCurrency(outstandingBalance)}</span>
+            </div>
+
+            <div className="bg-slate-50 border border-slate-100 rounded-xl p-3">
+              <span className="text-slate-400 font-semibold block mb-0.5">Available Credit</span>
+              <span className={`font-bold text-sm ${Math.max(0, parseFloat(profile.credit_limit || 0) - outstandingBalance) > 0 ? 'text-emerald-600' : 'text-slate-500'}`}>
+                {formatCurrency(Math.max(0, parseFloat(profile.credit_limit || 0) - outstandingBalance))}
+              </span>
+            </div>
+
+            <div className="bg-slate-50 border border-slate-100 rounded-xl p-3">
+              <span className="text-slate-400 font-semibold block mb-0.5">Credit Term / Period</span>
+              <span className="font-bold text-slate-855 text-sm">{profile.credit_period || 30} Days</span>
+            </div>
+          </div>
+
+          <div className="bg-slate-50 border border-slate-105 rounded-xl p-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2.5">
+            <div>
+              <span className="text-xs font-bold text-slate-700">Account Collection Rating</span>
+              <p className="text-[10px] text-slate-400 mt-0.5">Calculated dynamically based on payment timeliness & outstanding behaviors.</p>
+            </div>
+            <div className="flex items-center gap-1">
+              {[1, 2, 3, 4, 5].map((star) => (
+                <svg
+                  key={star}
+                  className={`h-5 w-5 ${star <= (profile.payment_rating || 5) ? 'text-amber-400 fill-amber-400' : 'text-slate-200'}`}
+                  xmlns="http://www.w3.org/2000/svg"
+                  viewBox="0 0 20 20"
+                  fill="currentColor"
+                >
+                  <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
+                </svg>
+              ))}
+              <span className="text-xs font-bold text-slate-600 ml-1">({profile.payment_rating || 5}.0 / 5.0)</span>
+            </div>
+          </div>
         </div>
 
         {/* Mutable contact details */}

@@ -16,6 +16,7 @@ export const MedicineDetails = ({ medicineId, onClose }) => {
 
   const [medicine, setMedicine] = useState(null);
   const [quantity, setQuantity] = useState(1);
+  const [buyBy, setBuyBy] = useState('PACK');
   const [isLoading, setIsLoading] = useState(true);
   const [added, setAdded] = useState(false);
   const [error, setError] = useState('');
@@ -67,9 +68,13 @@ export const MedicineDetails = ({ medicineId, onClose }) => {
       return;
     }
 
-    if (qty > medicine.total_stock) {
-      setQuantity(medicine.total_stock);
-      setError(`Maximum available quantity is ${medicine.total_stock}.`);
+    const isStrip = buyBy === 'STRIP';
+    const packSize = medicine.pack_size || 20;
+    const maxQty = isStrip ? medicine.total_stock : Math.floor(medicine.total_stock / packSize);
+
+    if (qty > maxQty) {
+      setQuantity(maxQty);
+      setError(`Maximum available quantity is ${maxQty} ${isStrip ? 'Strips' : 'Packs'}.`);
       return;
     }
 
@@ -78,12 +83,13 @@ export const MedicineDetails = ({ medicineId, onClose }) => {
 
   const handleIncrement = () => {
     setError('');
+    const isStrip = buyBy === 'STRIP';
+    const packSize = medicine.pack_size || 20;
+    const maxQty = isStrip ? medicine.total_stock : Math.floor(medicine.total_stock / packSize);
 
     setQuantity(prev => {
       const qty = parseInt(prev) || 0;
-
-      if (qty >= medicine.total_stock) return medicine.total_stock;
-
+      if (qty >= maxQty) return maxQty;
       return qty + 1;
     });
   };
@@ -93,9 +99,7 @@ export const MedicineDetails = ({ medicineId, onClose }) => {
 
     setQuantity(prev => {
       const qty = parseInt(prev) || 0;
-
       if (qty <= 1) return 1;
-
       return qty - 1;
     });
   };
@@ -104,21 +108,24 @@ export const MedicineDetails = ({ medicineId, onClose }) => {
     if (!medicine) return;
 
     const qty = parseInt(quantity);
+    const isStrip = buyBy === 'STRIP';
+    const packSize = medicine.pack_size || 20;
+    const maxQty = isStrip ? medicine.total_stock : Math.floor(medicine.total_stock / packSize);
 
     if (qty < 1 || isNaN(qty)) {
       setError('Minimum quantity is 1.');
       return;
     }
 
-    if (qty > medicine.total_stock) {
-      setError(`Maximum available quantity is ${medicine.total_stock}.`);
+    if (qty > maxQty) {
+      setError(`Maximum available quantity is ${maxQty} ${isStrip ? 'Strips' : 'Packs'}.`);
       return;
     }
 
-    addToCart(medicine, qty);
+    addToCart(medicine, qty, buyBy);
 
     showToast(
-      `${qty} pack(s) of ${medicine.medicine_name} added successfully.`,
+      `${qty} ${isStrip ? 'strip(s)' : 'pack(s)'} of ${medicine.medicine_name} added successfully.`,
       'success'
     );
 
@@ -126,7 +133,6 @@ export const MedicineDetails = ({ medicineId, onClose }) => {
 
     setTimeout(() => {
       setAdded(false);
-
       if (onClose) onClose();
     }, 1200);
   };
@@ -163,8 +169,12 @@ export const MedicineDetails = ({ medicineId, onClose }) => {
       : 0;
 
   const qty = parseInt(quantity) || 0;
+  const packSize = parseInt(medicine.pack_size) || 20;
+  const unitsPerStrip = parseInt(medicine.units_per_strip) || 15;
 
-  const unitPrice = parseFloat(medicine.wholesale_price || 0);
+  const unitPrice = buyBy === 'STRIP'
+    ? parseFloat(medicine.selling_price_strip || 0)
+    : parseFloat(medicine.wholesale_price || 0);
 
   const discountAmount =
     unitPrice * qty * (customerDiscount / 100);
@@ -235,13 +245,30 @@ export const MedicineDetails = ({ medicineId, onClose }) => {
           </span>
         </div>
 
-        <div className="flex justify-between">
-          <span className="text-slate-500">
-            Stock
+        <div className="flex justify-between border-t pt-2 mt-2">
+          <span className="text-slate-500 text-xs">
+            Available Packs
           </span>
+          <span className="font-semibold text-xs">
+            {Math.floor(medicine.total_stock / packSize)} Packs
+          </span>
+        </div>
 
-          <span className="font-semibold">
-            {medicine.total_stock} Packs
+        <div className="flex justify-between border-t pt-1">
+          <span className="text-slate-500 text-xs">
+            Available Strips
+          </span>
+          <span className="font-semibold text-xs">
+            {medicine.total_stock} Strips
+          </span>
+        </div>
+
+        <div className="flex justify-between border-t pt-1">
+          <span className="text-slate-500 text-xs">
+            Available Tablets
+          </span>
+          <span className="font-semibold text-xs">
+            {medicine.total_stock * unitsPerStrip} Tablets
           </span>
         </div>
 
@@ -273,6 +300,42 @@ export const MedicineDetails = ({ medicineId, onClose }) => {
           </div>
 
           <div>
+            <label className="block text-sm font-semibold mb-2">
+              Buy As
+            </label>
+            <div className="flex gap-4 mb-3">
+              <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                <input
+                  type="radio"
+                  name="buyBy"
+                  value="PACK"
+                  checked={buyBy === 'PACK'}
+                  onChange={() => {
+                    setBuyBy('PACK');
+                    setQuantity(1);
+                  }}
+                  className="accent-brand-accent h-4 w-4"
+                />
+                Pack (₹{parseFloat(medicine.wholesale_price).toFixed(2)})
+              </label>
+              <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                <input
+                  type="radio"
+                  name="buyBy"
+                  value="STRIP"
+                  checked={buyBy === 'STRIP'}
+                  onChange={() => {
+                    setBuyBy('STRIP');
+                    setQuantity(1);
+                  }}
+                  className="accent-brand-accent h-4 w-4"
+                />
+                Strip (₹{parseFloat(medicine.selling_price_strip).toFixed(2)})
+              </label>
+            </div>
+          </div>
+
+          <div>
 
             <label className="block text-sm font-semibold mb-2">
               Quantity
@@ -292,7 +355,7 @@ export const MedicineDetails = ({ medicineId, onClose }) => {
               <input
                 type="number"
                 min={medicine.total_stock > 0 ? 1 : 0}
-                max={medicine.total_stock}
+                max={buyBy === 'STRIP' ? medicine.total_stock : Math.floor(medicine.total_stock / packSize)}
                 disabled={medicine.total_stock === 0}
                 value={quantity}
                 onChange={(e) =>

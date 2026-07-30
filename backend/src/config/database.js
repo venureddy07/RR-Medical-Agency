@@ -178,6 +178,116 @@ try {
     await connection.query("ALTER TABLE deliveries ADD COLUMN priority ENUM('HIGH', 'NORMAL', 'LOW') DEFAULT 'NORMAL'");
   }
 
+  // Check and add columns to medicines table
+  const [medCols] = await connection.query("SHOW COLUMNS FROM medicines");
+  const medColNames = medCols.map(c => c.Field);
+  if (!medColNames.includes('pack_size')) {
+    await connection.query("ALTER TABLE medicines ADD COLUMN pack_size INT NOT NULL DEFAULT 20");
+  }
+  if (!medColNames.includes('units_per_strip')) {
+    await connection.query("ALTER TABLE medicines ADD COLUMN units_per_strip INT NOT NULL DEFAULT 15");
+  }
+  if (!medColNames.includes('total_units')) {
+    await connection.query("ALTER TABLE medicines ADD COLUMN total_units INT NOT NULL DEFAULT 300");
+  }
+  if (!medColNames.includes('purchase_price_strip')) {
+    await connection.query("ALTER TABLE medicines ADD COLUMN purchase_price_strip DECIMAL(10, 2) NOT NULL DEFAULT 0.00");
+  }
+  if (!medColNames.includes('selling_price_strip')) {
+    await connection.query("ALTER TABLE medicines ADD COLUMN selling_price_strip DECIMAL(10, 2) NOT NULL DEFAULT 0.00");
+  }
+  if (!medColNames.includes('profit_per_pack')) {
+    await connection.query("ALTER TABLE medicines ADD COLUMN profit_per_pack DECIMAL(10, 2) NOT NULL DEFAULT 0.00");
+  }
+  if (!medColNames.includes('profit_per_strip')) {
+    await connection.query("ALTER TABLE medicines ADD COLUMN profit_per_strip DECIMAL(10, 2) NOT NULL DEFAULT 0.00");
+  }
+
+  // Backfill medicine strip prices/profits if they are 0.00
+  await connection.query(`
+    UPDATE medicines 
+    SET purchase_price_strip = ROUND(purchase_price / pack_size, 2),
+        selling_price_strip = ROUND(wholesale_price / pack_size, 2),
+        profit_per_pack = ROUND(wholesale_price - purchase_price, 2),
+        profit_per_strip = ROUND((wholesale_price / pack_size) - (purchase_price / pack_size), 2)
+    WHERE profit_per_pack = 0.00 OR profit_per_strip = 0.00
+  `);
+
+  // Check and add columns to customers table
+  if (!custColNames.includes('credit_period')) {
+    await connection.query("ALTER TABLE customers ADD COLUMN credit_period INT NOT NULL DEFAULT 30");
+  }
+  if (!custColNames.includes('payment_rating')) {
+    await connection.query("ALTER TABLE customers ADD COLUMN payment_rating VARCHAR(50) NOT NULL DEFAULT 'Good'");
+  }
+
+  // Check and add columns to invoices table
+  const [invoiceCols] = await connection.query("SHOW COLUMNS FROM invoices");
+  const invoiceColNames = invoiceCols.map(c => c.Field);
+  if (!invoiceColNames.includes('credit_period')) {
+    await connection.query("ALTER TABLE invoices ADD COLUMN credit_period INT NOT NULL DEFAULT 30");
+  }
+  if (!invoiceColNames.includes('outstanding_amount')) {
+    await connection.query("ALTER TABLE invoices ADD COLUMN outstanding_amount DECIMAL(10, 2) NOT NULL DEFAULT 0.00");
+  }
+
+  // Backfill outstanding_amount
+  await connection.query("UPDATE invoices SET outstanding_amount = balance_amount WHERE outstanding_amount = 0.00");
+
+  // Check and add columns to orders table
+  const [orderCols] = await connection.query("SHOW COLUMNS FROM orders");
+  const orderColNames = orderCols.map(c => c.Field);
+  if (!orderColNames.includes('purchase_cost')) {
+    await connection.query("ALTER TABLE orders ADD COLUMN purchase_cost DECIMAL(10, 2) NOT NULL DEFAULT 0.00");
+  }
+  if (!orderColNames.includes('gross_profit')) {
+    await connection.query("ALTER TABLE orders ADD COLUMN gross_profit DECIMAL(10, 2) NOT NULL DEFAULT 0.00");
+  }
+  if (!orderColNames.includes('profit_percentage')) {
+    await connection.query("ALTER TABLE orders ADD COLUMN profit_percentage DECIMAL(5, 2) NOT NULL DEFAULT 0.00");
+  }
+
+  // Check and add columns to order_items table
+  const [itemCols] = await connection.query("SHOW COLUMNS FROM order_items");
+  const itemColNames = itemCols.map(c => c.Field);
+  if (!itemColNames.includes('buy_by')) {
+    await connection.query("ALTER TABLE order_items ADD COLUMN buy_by ENUM('PACK', 'STRIP') NOT NULL DEFAULT 'PACK'");
+  }
+  if (!itemColNames.includes('purchase_cost')) {
+    await connection.query("ALTER TABLE order_items ADD COLUMN purchase_cost DECIMAL(10, 2) NOT NULL DEFAULT 0.00");
+  }
+  if (!itemColNames.includes('gross_profit')) {
+    await connection.query("ALTER TABLE order_items ADD COLUMN gross_profit DECIMAL(10, 2) NOT NULL DEFAULT 0.00");
+  }
+  if (!itemColNames.includes('profit_percentage')) {
+    await connection.query("ALTER TABLE order_items ADD COLUMN profit_percentage DECIMAL(5, 2) NOT NULL DEFAULT 0.00");
+  }
+  if (!itemColNames.includes('is_complimentary')) {
+    await connection.query("ALTER TABLE order_items ADD COLUMN is_complimentary TINYINT NOT NULL DEFAULT 0");
+  }
+  if (!itemColNames.includes('offer_reason')) {
+    await connection.query("ALTER TABLE order_items ADD COLUMN offer_reason VARCHAR(255) DEFAULT NULL");
+  }
+
+  // Backfill existing order items
+  await connection.query(`
+    UPDATE order_items oi
+    JOIN medicines m ON oi.medicine_id = m.medicine_id
+    SET oi.purchase_cost = ROUND(oi.quantity * m.purchase_price, 2),
+        oi.gross_profit = ROUND(oi.subtotal - (oi.quantity * m.purchase_price), 2),
+        oi.profit_percentage = ROUND((oi.subtotal - (oi.quantity * m.purchase_price)) / oi.subtotal * 100, 2)
+    WHERE oi.purchase_cost = 0.00
+  `);
+
+  // Backfill existing orders
+  await connection.query(`
+    UPDATE orders o
+    SET o.purchase_cost = COALESCE((SELECT SUM(purchase_cost) FROM order_items WHERE order_id = o.order_id), 0.00),
+        o.gross_profit = COALESCE((SELECT SUM(gross_profit) FROM order_items WHERE order_id = o.order_id), 0.00),
+        o.profit_percentage = ROUND(COALESCE((SELECT SUM(gross_profit) FROM order_items WHERE order_id = o.order_id), 0.00) / o.subtotal * 100, 2)
+    WHERE o.purchase_cost = 0.00 AND o.subtotal > 0
+  `);
+
   // Seed ACCOUNTS_MANAGER staff user if not exists
   const [existingAccts] = await connection.query(
     "SELECT user_id FROM users WHERE email = ?",
@@ -518,6 +628,71 @@ try {
       );
       
       console.log("Support tickets dummy seed completed.");
+    }
+
+    // Create offers_config table if not exists
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS offers_config (
+        offer_config_id INT AUTO_INCREMENT PRIMARY KEY,
+        title VARCHAR(255) NOT NULL,
+        rule_type ENUM('BUY_X_GET_Y_FREE', 'SPEND_X_GET_Y_FREE') NOT NULL,
+        buy_medicine_id INT DEFAULT NULL,
+        buy_qty INT DEFAULT NULL,
+        spend_amount DECIMAL(15,2) DEFAULT NULL,
+        free_medicine_id INT NOT NULL,
+        free_qty INT NOT NULL,
+        is_active TINYINT DEFAULT 1,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+
+    // Create order_offers table if not exists
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS order_offers (
+        order_offer_id INT AUTO_INCREMENT PRIMARY KEY,
+        order_id INT NOT NULL,
+        offer_config_id INT DEFAULT NULL,
+        offer_type ENUM('AUTOMATIC', 'MANUAL') NOT NULL,
+        medicine_id INT NOT NULL,
+        quantity INT NOT NULL,
+        estimated_cost DECIMAL(15,2) NOT NULL,
+        reason VARCHAR(255) NOT NULL,
+        notes TEXT DEFAULT NULL,
+        applied_by_name VARCHAR(150) NOT NULL,
+        batch_id INT DEFAULT NULL,
+        batch_number VARCHAR(100) DEFAULT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+
+    // Seed default automatic offer rules
+    const [existingConfigs] = await connection.query("SELECT COUNT(*) as count FROM offers_config");
+    if (existingConfigs[0].count === 0) {
+      // Find Paracetamol and Cetirizine IDs to link correctly
+      const [doloRows] = await connection.query("SELECT medicine_id FROM medicines WHERE medicine_name LIKE '%Paracetamol%' LIMIT 1");
+      const [cetirizineRows] = await connection.query("SELECT medicine_id FROM medicines WHERE medicine_name LIKE '%Cetirizine%' LIMIT 1");
+      
+      const doloId = doloRows.length > 0 ? doloRows[0].medicine_id : null;
+      const cetirizineId = cetirizineRows.length > 0 ? cetirizineRows[0].medicine_id : null;
+
+      if (doloId && cetirizineId) {
+        // Rule 1: Buy 20 Paracetamol 650mg Get 5 Cetirizine FREE
+        await connection.query(`
+          INSERT INTO offers_config (title, rule_type, buy_medicine_id, buy_qty, free_medicine_id, free_qty)
+          VALUES ('Buy 20 Paracetamol 650mg Get 5 Cetirizine FREE', 'BUY_X_GET_Y_FREE', ?, 20, ?, 5)
+        `, [doloId, cetirizineId]);
+        
+        // Rule 2: Spend ₹50,000 Get 2 ORS Boxes FREE (using Cetirizine as fallback free product)
+        const [orsRows] = await connection.query("SELECT medicine_id FROM medicines WHERE medicine_name LIKE '%ORS%' LIMIT 1");
+        const freeGiftId = orsRows.length > 0 ? orsRows[0].medicine_id : cetirizineId;
+        
+        await connection.query(`
+          INSERT INTO offers_config (title, rule_type, spend_amount, free_medicine_id, free_qty)
+          VALUES ('Spend ₹50,000 Get 2 Complimentary Gifts FREE', 'SPEND_X_GET_Y_FREE', 50000.00, ?, 2)
+        `, [freeGiftId]);
+        
+        console.log("Predefined B2B automatic offer rules seeded successfully.");
+      }
     }
   }
 

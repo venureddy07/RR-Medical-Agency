@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { FileText, TrendingUp, BarChart2, Star, Calendar, Eye, Download, Search, X, RefreshCw, Layers } from 'lucide-react';
+import { FileText, TrendingUp, BarChart2, Star, Calendar, Eye, Download, Search, X, RefreshCw, Layers, Gift } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext.jsx';
 import useAuth from '../../hooks/useAuth.js';
 import { 
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer 
 } from 'recharts';
 import apiService from '../../services/api.js';
+import offerService from '../../services/offerService.js';
 import { formatCurrency } from '../../utils/formatCurrency.js';
 import { formatDate } from '../../utils/formatDate.js';
 import DataTable from '../../components/ui/DataTable.jsx';
@@ -21,6 +22,7 @@ export const ReportsPage = () => {
   const [discountSummary, setDiscountSummary] = useState(null);
   const [discountedOrders, setDiscountedOrders] = useState([]);
   const [topDiscountedCustomers, setTopDiscountedCustomers] = useState([]);
+  const [offersReportData, setOffersReportData] = useState(null);
   const [reportData, setReportData] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   
@@ -63,6 +65,9 @@ export const ReportsPage = () => {
         setDiscountSummary(res.data.summary);
         setDiscountedOrders(res.data.discountedOrders);
         setTopDiscountedCustomers(res.data.topDiscountedCustomers);
+      } else if (activeReport === 'offers') {
+        const res = await offerService.getReport({ startDate, endDate });
+        setOffersReportData(res);
       }
     } catch (e) {
       console.error("Failed to load reports", e);
@@ -101,6 +106,31 @@ export const ReportsPage = () => {
     } finally {
       setInvoiceLoading(false);
     }
+  };
+
+  const handleExportCSV = (data, filename = 'export.csv') => {
+    if (!data || data.length === 0) {
+      alert("No data available to export.");
+      return;
+    }
+    const headers = Object.keys(data[0]);
+    const csvRows = [];
+    csvRows.push(headers.join(','));
+    for (const row of data) {
+      const values = headers.map(header => {
+        const escaped = ('' + (row[header] ?? '')).replace(/"/g, '\\"');
+        return `"${escaped}"`;
+      });
+      csvRows.push(values.join(','));
+    }
+    const csvContent = "data:text/csv;charset=utf-8," + csvRows.join("\n");
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement("a");
+    link.setAttribute("href", encodedUri);
+    link.setAttribute("download", filename);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
   };
 
   const handleDownloadPDF = async (orderId) => {
@@ -212,7 +242,8 @@ export const ReportsPage = () => {
           { id: 'sales', name: 'Invoice Sales Sheet', icon: TrendingUp, roles: ['SUPER_ADMIN', 'ADMIN', 'ORDER_MANAGER', 'INVENTORY_MANAGER', 'DELIVERY_MANAGER', 'ACCOUNTS_MANAGER'] },
           { id: 'medicines', name: 'Top Selling Products', icon: Star, roles: ['SUPER_ADMIN', 'ADMIN', 'INVENTORY_MANAGER'] },
           { id: 'customers', name: 'Top Purchasing Clients', icon: BarChart2, roles: ['SUPER_ADMIN', 'ADMIN'] },
-          { id: 'discounts', name: 'B2B Discount Report', icon: FileText, roles: ['SUPER_ADMIN', 'ADMIN', 'ORDER_MANAGER', 'INVENTORY_MANAGER', 'DELIVERY_MANAGER', 'ACCOUNTS_MANAGER'] }
+          { id: 'discounts', name: 'B2B Discount Report', icon: FileText, roles: ['SUPER_ADMIN', 'ADMIN', 'ORDER_MANAGER', 'INVENTORY_MANAGER', 'DELIVERY_MANAGER', 'ACCOUNTS_MANAGER'] },
+          { id: 'offers', name: 'B2B Offers Report', icon: Gift, roles: ['SUPER_ADMIN', 'ADMIN'] }
         ].filter(tab => tab.roles.includes(user?.role)).map(tab => {
           const Icon = tab.icon;
           return (
@@ -349,6 +380,30 @@ export const ReportsPage = () => {
         </div>
       )}
 
+      {/* Date filter fallback for offers */}
+      {activeReport === 'offers' && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-white p-4 border border-slate-200 rounded-xl shadow-sm max-w-md">
+          <div>
+            <label className="block text-xs font-semibold text-slate-500 mb-1">Start Date</label>
+            <input
+              type="date"
+              value={startDate}
+              onChange={(e) => setStartDate(e.target.value)}
+              className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs focus:ring-1 focus:ring-brand-accent bg-slate-50"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-500 mb-1">End Date</label>
+            <input
+              type="date"
+              value={endDate}
+              onChange={(e) => setEndDate(e.target.value)}
+              className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs focus:ring-1 focus:ring-brand-accent bg-slate-50"
+            />
+          </div>
+        </div>
+      )}
+
       {/* Aggregated KPI panel for Sales */}
       {activeReport === 'sales' && salesSummary && !isLoading && (
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
@@ -381,6 +436,28 @@ export const ReportsPage = () => {
           <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
             <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Total Revenue Post-Discount</span>
             <span className="text-xl font-bold text-slate-700 block mt-1">{formatCurrency(discountSummary.totalRevenuePostDiscount)}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Aggregated KPI panel for Offers */}
+      {activeReport === 'offers' && offersReportData && !isLoading && (
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-5">
+          <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Today's Offers Cost</span>
+            <span className="text-xl font-bold text-emerald-700 block mt-1">{formatCurrency(offersReportData.kpis.todayCost)}</span>
+          </div>
+          <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Monthly Offers Cost</span>
+            <span className="text-xl font-bold text-slate-700 block mt-1">{formatCurrency(offersReportData.kpis.monthlyCost)}</span>
+          </div>
+          <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Yearly Offers Cost</span>
+            <span className="text-xl font-bold text-slate-700 block mt-1">{formatCurrency(offersReportData.kpis.yearlyCost)}</span>
+          </div>
+          <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Total Offers Applied</span>
+            <span className="text-xl font-bold text-slate-700 block mt-1">{offersReportData.kpis.totalCount} Gifts</span>
           </div>
         </div>
       )}
@@ -454,6 +531,99 @@ export const ReportsPage = () => {
                 data={discountedOrders}
                 isLoading={isLoading}
                 emptyMessage="No orders had discounts applied in this period."
+              />
+            </div>
+          </div>
+        )}
+
+        {activeReport === 'offers' && offersReportData && (
+          <div className="space-y-8 animate-slideup">
+            {/* Export buttons row */}
+            <div className="flex justify-end gap-3 bg-white p-3 border border-slate-200 rounded-xl shadow-sm">
+              <button
+                type="button"
+                onClick={() => {
+                  const dataToExport = offersReportData.offersLog.map(log => ({
+                    'Date': formatDate(log.created_at).split(',')[0],
+                    'Order ID': `#${log.order_id}`,
+                    'Customer': log.business_name,
+                    'Complimentary Item': log.medicine_name,
+                    'Quantity (Packs)': log.quantity,
+                    'Estimated Cost (INR)': log.estimated_cost,
+                    'Reason': log.reason,
+                    'Notes': log.notes,
+                    'Applied By': log.applied_by_name
+                  }));
+                  handleExportCSV(dataToExport, 'B2B_Complimentary_Offers_Report.csv');
+                }}
+                className="flex items-center gap-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3 py-1.5 rounded-lg text-xs shadow-sm transition-all"
+              >
+                <Download className="h-4 w-4" /> Export CSV Log
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="flex items-center gap-1 bg-slate-600 hover:bg-slate-700 text-white font-bold px-3 py-1.5 rounded-lg text-xs shadow-sm transition-all"
+              >
+                <FileText className="h-4 w-4" /> Print PDF Summary
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              {/* Customer-wise */}
+              <div className="bg-white border border-slate-200 p-5 rounded-2xl shadow-sm space-y-3">
+                <h3 className="text-sm font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
+                  <Award className="h-4 w-4 text-brand-accent" /> Top Loyal Customers (Offers Count)
+                </h3>
+                <DataTable
+                  columns={[
+                    { header: 'Business Name', accessor: 'business_name' },
+                    { header: 'Gifts Received', accessor: 'count', render: (val) => `${val} times` },
+                    { header: 'Total Value', accessor: 'totalCost', render: (val) => formatCurrency(val) }
+                  ]}
+                  data={offersReportData.customerWise}
+                  isLoading={isLoading}
+                  emptyMessage="No customer records available."
+                />
+              </div>
+
+              {/* Medicine-wise */}
+              <div className="bg-white border border-slate-200 p-5 rounded-2xl shadow-sm space-y-3">
+                <h3 className="text-sm font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
+                  <Gift className="h-4 w-4 text-emerald-600" /> Most Frequently Gifted Items
+                </h3>
+                <DataTable
+                  columns={[
+                    { header: 'Medicine Name', accessor: 'medicine_name' },
+                    { header: 'Total Packs', accessor: 'totalQty', render: (val) => `${val} Packs` },
+                    { header: 'Total Cost Value', accessor: 'totalCost', render: (val) => formatCurrency(val) }
+                  ]}
+                  data={offersReportData.medicineWise}
+                  isLoading={isLoading}
+                  emptyMessage="No medicine records available."
+                />
+              </div>
+            </div>
+
+            {/* Complete Offers Audit Log */}
+            <div className="bg-white border border-slate-200 p-5 rounded-2xl shadow-sm space-y-3">
+              <h3 className="text-sm font-bold text-slate-800 uppercase tracking-wider">
+                Offers & Complimentary Gifts Audit Log
+              </h3>
+              <DataTable
+                columns={[
+                  { header: 'Date', accessor: 'created_at', render: (val) => formatDate(val).split(',')[0] },
+                  { header: 'Order ID', accessor: 'order_id', render: (val) => `#${val}` },
+                  { header: 'Customer Client', accessor: 'business_name' },
+                  { header: 'Gifted Product', accessor: 'medicine_name' },
+                  { header: 'Qty', accessor: 'quantity', render: (val) => `${val} Packs` },
+                  { header: 'Cost Value', accessor: 'estimated_cost', render: (val) => formatCurrency(val) },
+                  { header: 'Reason', accessor: 'reason' },
+                  { header: 'Applied By', accessor: 'applied_by_name' }
+                ]}
+                data={offersReportData.offersLog}
+                isLoading={isLoading}
+                emptyMessage="No offers logs found for the selected period."
               />
             </div>
           </div>

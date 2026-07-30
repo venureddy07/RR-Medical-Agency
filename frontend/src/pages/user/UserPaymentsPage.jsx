@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import paymentService from '../../services/paymentService.js';
 import { formatCurrency } from '../../utils/formatCurrency.js';
-import { formatDate } from '../../utils/formatDate.js';
+import { formatDate, formatOverdueDays } from '../../utils/formatDate.js';
 import StatusBadge from '../../components/ui/StatusBadge.jsx';
 import Modal from '../../components/ui/Modal.jsx';
 import { downloadInvoicePDF, downloadReceiptPDF } from '../../utils/paymentPDF.js';
@@ -378,10 +378,11 @@ export const UserPaymentsPage = () => {
                         <td className="px-6 py-4 font-semibold text-slate-500">#{invoice.order_id}</td>
                         <td className="px-6 py-4 text-slate-500">{formatDate(invoice.invoice_date).split(',')[0]}</td>
                         <td className="px-6 py-4 text-slate-500 font-medium">
-                          {formatDate(invoice.due_date).split(',')[0]}
-                          {invoice.status === 'Overdue' && (
-                            <span className="ml-2 inline-block text-[9px] text-red-500 font-bold bg-red-50 border border-red-200 px-1 py-0.25 rounded">LATE</span>
-                          )}
+                          <div>{formatDate(invoice.due_date).split(',')[0]}</div>
+                          <div className="text-[10px] text-slate-400 mt-0.5">Term: {invoice.credit_period || 30} Days</div>
+                          <div className={`text-[10px] font-bold mt-0.5 ${invoice.status === 'Paid' ? 'text-green-600 font-medium' : (invoice.status === 'Overdue' ? 'text-red-500 font-bold' : 'text-blue-500 font-bold')}`}>
+                            {formatOverdueDays(invoice.due_date, invoice.status)}
+                          </div>
                         </td>
                         <td className="px-6 py-4 text-right font-bold text-slate-800 dark:text-slate-100">{formatCurrency(parseFloat(invoice.total_amount))}</td>
                         <td className="px-6 py-4 text-right text-slate-500 font-semibold">{formatCurrency(parseFloat(invoice.paid_amount || 0))}</td>
@@ -560,6 +561,24 @@ export const UserPaymentsPage = () => {
                 <p className={`font-bold ${selectedInvoice.status === 'Overdue' ? 'text-red-500' : ''}`}>
                   {formatDate(selectedInvoice.due_date)}
                 </p>
+              </div>
+              <div>
+                <p className="text-slate-400 font-medium">Credit Period</p>
+                <p className="font-semibold">{selectedInvoice.credit_period || 30} Days</p>
+              </div>
+              <div>
+                <p className="text-slate-400 font-medium">Outstanding Amount</p>
+                <p className="font-semibold">{formatCurrency(parseFloat(selectedInvoice.outstanding_amount || selectedInvoice.balance_amount))}</p>
+              </div>
+              <div>
+                <p className="text-slate-400 font-medium">Days Overdue / Remaining</p>
+                <p className={`font-bold ${selectedInvoice.status === 'Overdue' ? 'text-red-500' : 'text-blue-500'}`}>
+                  {formatOverdueDays(selectedInvoice.due_date, selectedInvoice.status)}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-400 font-medium">Late Fee (Future Ready)</p>
+                <p className="font-semibold text-slate-400">₹0.00 (Late charges disabled)</p>
               </div>
               <div className="col-span-2 border-t border-slate-200 dark:border-slate-700 pt-2 flex justify-between items-center mt-1">
                 <div>

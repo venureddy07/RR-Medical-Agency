@@ -23,27 +23,36 @@ export const CartProvider = ({ children }) => {
     localStorage.setItem('rrmedical_cart', JSON.stringify(items));
   };
 
-  const addToCart = (medicine, quantity) => {
-    const maxQty = medicine.total_stock || 0;
+  const addToCart = (medicine, quantity, buyBy = 'PACK') => {
+    const isStrip = buyBy === 'STRIP';
+    const packSize = parseInt(medicine.pack_size) || 20;
+    const maxQty = isStrip ? (medicine.total_stock || 0) : Math.floor((medicine.total_stock || 0) / packSize);
+    
+    if (maxQty === 0 && !isStrip) {
+      return;
+    }
+
     const qtyToAdd = Math.min(Math.max(parseInt(quantity) || 1, 1), maxQty);
 
-    const existingIndex = cartItems.findIndex(item => item.medicine_id === medicine.medicine_id);
+    const existingIndex = cartItems.findIndex(item => item.medicine_id === medicine.medicine_id && item.buy_by === buyBy);
     let newCart = [...cartItems];
 
+    const price = isStrip ? parseFloat(medicine.selling_price_strip) : parseFloat(medicine.wholesale_price);
+
     if (existingIndex > -1) {
-      // Limit combined quantity to total stock
       const newQty = Math.min(newCart[existingIndex].quantity + qtyToAdd, maxQty);
       newCart[existingIndex].quantity = newQty;
     } else {
-      // Add new item
       newCart.push({
         medicine_id: medicine.medicine_id,
         medicine_name: medicine.medicine_name,
         brand_name: medicine.brand_name,
         pack_type: medicine.pack_type,
-        wholesale_price: parseFloat(medicine.wholesale_price),
+        wholesale_price: price,
         gst_percentage: parseFloat(medicine.gst_percentage || 12.00),
-        total_stock: maxQty,
+        total_stock: medicine.total_stock,
+        pack_size: packSize,
+        buy_by: buyBy,
         quantity: qtyToAdd
       });
     }
@@ -51,21 +60,23 @@ export const CartProvider = ({ children }) => {
     saveCart(newCart);
   };
 
-  const updateQuantity = (medicineId, quantity) => {
-    const item = cartItems.find(i => i.medicine_id === medicineId);
+  const updateQuantity = (medicineId, buyBy, quantity) => {
+    const item = cartItems.find(i => i.medicine_id === medicineId && i.buy_by === buyBy);
     if (!item) return;
 
-    const maxQty = item.total_stock || 99999;
+    const isStrip = buyBy === 'STRIP';
+    const packSize = parseInt(item.pack_size) || 20;
+    const maxQty = isStrip ? (item.total_stock || 0) : Math.floor((item.total_stock || 0) / packSize);
     const qtyToSet = Math.min(Math.max(parseInt(quantity) || 1, 1), maxQty);
 
     const newCart = cartItems.map(i => 
-      i.medicine_id === medicineId ? { ...i, quantity: qtyToSet } : i
+      (i.medicine_id === medicineId && i.buy_by === buyBy) ? { ...i, quantity: qtyToSet } : i
     );
     saveCart(newCart);
   };
 
-  const removeFromCart = (medicineId) => {
-    const newCart = cartItems.filter(item => item.medicine_id !== medicineId);
+  const removeFromCart = (medicineId, buyBy) => {
+    const newCart = cartItems.filter(item => !(item.medicine_id === medicineId && item.buy_by === buyBy));
     saveCart(newCart);
   };
 

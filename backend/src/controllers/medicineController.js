@@ -101,13 +101,35 @@ export const addMedicine = async (req, res, next) => {
       purchasePrice,
       wholesalePrice,
       minimumOrderQuantity,
-      minimumStockLevel
+      minimumStockLevel,
+      packSize,
+      unitsPerStrip,
+      purchasePriceStrip,
+      sellingPriceStrip
     } = req.body;
 
+    const pSize = parseInt(packSize) || 20;
+    const uStrip = parseInt(unitsPerStrip) || 15;
+    const totUnits = pSize * uStrip;
+    const purPrice = parseFloat(purchasePrice) || 0.00;
+    const sellPrice = parseFloat(wholesalePrice) || 0.00;
+    const purPriceStrip = parseFloat(purchasePriceStrip) || (pSize > 0 ? parseFloat((purPrice / pSize).toFixed(2)) : 0.00);
+    const sellPriceStrip = parseFloat(sellingPriceStrip) || (pSize > 0 ? parseFloat((sellPrice / pSize).toFixed(2)) : 0.00);
+    const profPack = parseFloat((sellPrice - purPrice).toFixed(2));
+    const profStrip = parseFloat((sellPriceStrip - purPriceStrip).toFixed(2));
+
     const [result] = await db.query(
-      `INSERT INTO medicines (medicine_name, brand_name, manufacturer, category, composition, strength, pack_type, hsn_code, gst_percentage, purchase_price, wholesale_price, minimum_order_quantity, minimum_stock_level, total_stock, status) 
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'OUT OF STOCK')`,
-      [medicineName, brandName, manufacturer, category, composition, strength, packType, hsnCode, gstPercentage, purchasePrice, wholesalePrice, minimumOrderQuantity, minimumStockLevel]
+      `INSERT INTO medicines (
+        medicine_name, brand_name, manufacturer, category, composition, strength, pack_type, hsn_code, gst_percentage, 
+        purchase_price, wholesale_price, minimum_order_quantity, minimum_stock_level, total_stock, status,
+        pack_size, units_per_strip, total_units, purchase_price_strip, selling_price_strip, profit_per_pack, profit_per_strip
+      ) 
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'OUT OF STOCK', ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        medicineName, brandName, manufacturer, category, composition, strength, packType, hsnCode, gstPercentage, 
+        purchasePrice, wholesalePrice, minimumOrderQuantity, minimumStockLevel,
+        pSize, uStrip, totUnits, purPriceStrip, sellPriceStrip, profPack, profStrip
+      ]
     );
 
     const newMedId = result.insertId;
@@ -155,14 +177,38 @@ export const updateMedicine = async (req, res, next) => {
       wholesalePrice,
       minimumOrderQuantity,
       minimumStockLevel,
-      status
+      status,
+      packSize,
+      unitsPerStrip,
+      purchasePriceStrip,
+      sellingPriceStrip
     } = req.body;
+
+    const pSize = parseInt(packSize) || 20;
+    const uStrip = parseInt(unitsPerStrip) || 15;
+    const totUnits = pSize * uStrip;
+    const purPrice = parseFloat(purchasePrice) || 0.00;
+    const sellPrice = parseFloat(wholesalePrice) || 0.00;
+    const purPriceStrip = parseFloat(purchasePriceStrip) || (pSize > 0 ? parseFloat((purPrice / pSize).toFixed(2)) : 0.00);
+    const sellPriceStrip = parseFloat(sellingPriceStrip) || (pSize > 0 ? parseFloat((sellPrice / pSize).toFixed(2)) : 0.00);
+    const profPack = parseFloat((sellPrice - purPrice).toFixed(2));
+    const profStrip = parseFloat((sellPriceStrip - purPriceStrip).toFixed(2));
 
     await db.query(
       `UPDATE medicines 
-       SET medicine_name = ?, brand_name = ?, manufacturer = ?, category = ?, composition = ?, strength = ?, pack_type = ?, hsn_code = ?, gst_percentage = ?, purchase_price = ?, wholesale_price = ?, minimum_order_quantity = ?, minimum_stock_level = ?, status = ?
+       SET medicine_name = ?, brand_name = ?, manufacturer = ?, category = ?, composition = ?, strength = ?, 
+           pack_type = ?, hsn_code = ?, gst_percentage = ?, purchase_price = ?, wholesale_price = ?, 
+           minimum_order_quantity = ?, minimum_stock_level = ?, status = ?,
+           pack_size = ?, units_per_strip = ?, total_units = ?, purchase_price_strip = ?, selling_price_strip = ?,
+           profit_per_pack = ?, profit_per_strip = ?
        WHERE medicine_id = ?`,
-      [medicineName, brandName, manufacturer, category, composition, strength, packType, hsnCode, gstPercentage, purchasePrice, wholesalePrice, minimumOrderQuantity, minimumStockLevel, status, id]
+      [
+        medicineName, brandName, manufacturer, category, composition, strength, 
+        packType, hsnCode, gstPercentage, purchasePrice, wholesalePrice, 
+        minimumOrderQuantity, minimumStockLevel, status,
+        pSize, uStrip, totUnits, purPriceStrip, sellPriceStrip, profPack, profStrip,
+        id
+      ]
     );
 
     // Re-initialize the Trie to reflect edits

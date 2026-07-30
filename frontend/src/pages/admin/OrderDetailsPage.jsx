@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Check, X, ShieldAlert, Truck, Package, Play, CheckCircle } from 'lucide-react';
+import { ArrowLeft, Check, X, ShieldAlert, Truck, Package, Play, CheckCircle, Gift, Award } from 'lucide-react';
 import orderService from '../../services/orderService.js';
 import deliveryService from '../../services/deliveryService.js';
 import staffService from '../../services/staffService.js';
+import offerService from '../../services/offerService.js';
+import medicineService from '../../services/medicineService.js';
 import { formatCurrency } from '../../utils/formatCurrency.js';
 import { formatDate } from '../../utils/formatDate.js';
 import StatusBadge from '../../components/ui/StatusBadge.jsx';
@@ -36,6 +38,43 @@ export const OrderDetailsPage = ({ orderId, onClose }) => {
   const [deliveryNotes, setDeliveryNotes] = useState('');
   const [deliveryPriority, setDeliveryPriority] = useState('NORMAL');
   const [isAssigning, setIsAssigning] = useState(false);
+
+  // Offers State Variables
+  const [offersList, setOffersList] = useState([]);
+  const [configsList, setConfigsList] = useState([]);
+  const [medicinesList, setMedicinesList] = useState([]);
+  const [customerKPIs, setCustomerKPIs] = useState(null);
+  const [detectedOffer, setDetectedOffer] = useState(null);
+  const [ignoreDetected, setIgnoreDetected] = useState(false);
+  const [offersModalOpen, setOffersModalOpen] = useState(false);
+  
+  // Offers Form State Variables
+  const [selectedOfferProduct, setSelectedOfferProduct] = useState('');
+  const [offerQty, setOfferQty] = useState(1);
+  const [offerType, setOfferType] = useState('MANUAL');
+  const [offerReason, setOfferReason] = useState('Loyal Customer');
+  const [offerNotes, setOfferNotes] = useState('');
+  const [isApplyingOffer, setIsApplyingOffer] = useState(false);
+  const [offersActiveTab, setOffersActiveTab] = useState('automatic');
+  const [searchMedicineQuery, setSearchMedicineQuery] = useState('');
+  const [selectedMedStock, setSelectedMedStock] = useState(null);
+  const [offerManualType, setOfferManualType] = useState('Complimentary Product');
+
+  useEffect(() => {
+    const fetchStockStatus = async () => {
+      if (!selectedOfferProduct) {
+        setSelectedMedStock(null);
+        return;
+      }
+      try {
+        const res = await offerService.getMedicineStockStatus(selectedOfferProduct);
+        setSelectedMedStock(res);
+      } catch (err) {
+        console.error("Failed to load stock details", err);
+      }
+    };
+    fetchStockStatus();
+  }, [selectedOfferProduct]);
 
   const handleOpenDeliveryAssignment = async () => {
     try {
@@ -92,6 +131,43 @@ export const OrderDetailsPage = ({ orderId, onClose }) => {
       const pct = parseFloat(res.order.discount_percentage) || 0;
       setDiscountPct(pct);
       setDiscountPctInput(String(pct));
+      setOffersList(res.offers || []);
+
+      if (res.order.status === 'NEW') {
+        // Load medicines list
+        const medsData = await medicineService.getAll();
+        setMedicinesList(medsData.filter(m => m.status === 'ACTIVE'));
+
+        // Load customer KPIs
+        const kpis = await offerService.getCustomerKPIs(res.order.customer_id);
+        setCustomerKPIs(kpis);
+
+        // Load configs
+        const configs = await offerService.getConfig();
+        setConfigsList(configs.filter(c => c.is_active === 1));
+
+        // Auto-detection rules processing
+        let matched = null;
+        for (const config of configs.filter(c => c.is_active === 1)) {
+          // Check if already applied
+          const alreadyApplied = (res.offers || []).some(o => o.offer_config_id === config.offer_config_id);
+          if (alreadyApplied) continue;
+
+          if (config.rule_type === 'BUY_X_GET_Y_FREE') {
+            const matchedItem = res.items.find(item => item.medicine_id === config.buy_medicine_id && item.quantity >= config.buy_qty);
+            if (matchedItem) {
+              matched = config;
+              break;
+            }
+          } else if (config.rule_type === 'SPEND_X_GET_Y_FREE') {
+            if (parseFloat(res.order.subtotal) >= parseFloat(config.spend_amount)) {
+              matched = config;
+              break;
+            }
+          }
+        }
+        setDetectedOffer(matched);
+      }
     } catch (e) {
       console.error("Failed to load details for order", id, e);
     } finally {
@@ -205,6 +281,111 @@ export const OrderDetailsPage = ({ orderId, onClose }) => {
       showToast('Failed to update status: ' + (e.response?.data?.message || e.message), 'error');
     } finally {
       setActionLoading(false);
+    }
+  };
+
+  const handleApplyOffer = async (e) => {
+    if (e) e.preventDefault();
+
+    // 1. Medicine must exist
+    if (!selectedOfferProduct) {
+      showToast('Please select a product for the offer.', 'error');
+      return;
+    }
+    const selectedMed = medicinesList.find(m => String(m.medicine_id) === String(selectedOfferProduct));
+    if (!selectedMed) {
+      showToast('Selected medicine does not exist.', 'error');
+      return;
+    }
+
+    // 2. Reason is mandatory
+    if (!offerReason) {
+      showToast('Reason is mandatory.', 'error');
+      return;
+    }
+
+    // 3. Notes check if reason is "Other"
+    if (offerReason === 'Other' && !offerNotes.trim()) {
+      showToast('Please specify the reason in the Notes field.', 'error');
+      return;
+    }
+
+    // 4. Quantity cannot exceed available stock
+    const packSize = selectedMed.pack_size || 20;
+    const stripsNeeded = offerQty * packSize;
+    if (selectedMedStock && stripsNeeded > selectedMedStock.availableStock) {
+      showToast(`Quantity cannot exceed available stock (${selectedMedStock.availableStock} strips available).`, 'error');
+      return;
+    }
+
+    // 5. Show confirmation before applying
+    if (!window.confirm("Are you sure you want to apply this B2B complimentary offer to the order?")) {
+      return;
+    }
+
+    try {
+      setIsApplyingOffer(true);
+      const reasonText = offerReason === 'Other' ? `Other: ${offerNotes}` : offerReason;
+      
+      await offerService.applyOffer({
+        orderId: id,
+        offerConfigId: null,
+        offerType: 'MANUAL',
+        medicineId: selectedOfferProduct,
+        quantity: offerQty,
+        reason: reasonText,
+        notes: offerNotes
+      });
+
+      showToast('Special offer applied successfully.', 'success');
+      setOffersModalOpen(false);
+      // Reset form
+      setSelectedOfferProduct('');
+      setOfferQty(1);
+      setOfferType('MANUAL');
+      setOfferReason('Loyal Customer');
+      setOfferNotes('');
+      
+      await fetchOrderDetails();
+    } catch (err) {
+      console.error(err);
+      showToast(err.response?.data?.message || 'Failed to apply offer.', 'error');
+    } finally {
+      setIsApplyingOffer(false);
+    }
+  };
+
+  const handleRemoveOffer = async (offerId) => {
+    if (!window.confirm("Are you sure you want to remove this complimentary offer item?")) return;
+    try {
+      await offerService.removeAppliedOffer(offerId);
+      showToast('Offer removed successfully.', 'success');
+      await fetchOrderDetails();
+    } catch (err) {
+      showToast('Failed to remove offer.', 'error');
+    }
+  };
+
+  const handleApplyDetectedOffer = async () => {
+    if (!detectedOffer) return;
+    try {
+      setIsApplyingOffer(true);
+      await offerService.applyOffer({
+        orderId: id,
+        offerConfigId: detectedOffer.offer_config_id,
+        offerType: 'AUTOMATIC',
+        medicineId: detectedOffer.free_medicine_id,
+        quantity: detectedOffer.free_qty,
+        reason: detectedOffer.title,
+        notes: 'Automatically detected eligible rule.'
+      });
+      showToast('Automatic promotion applied successfully.', 'success');
+      setDetectedOffer(null);
+      await fetchOrderDetails();
+    } catch (err) {
+      showToast(err.response?.data?.message || 'Failed to apply promotion.', 'error');
+    } finally {
+      setIsApplyingOffer(false);
     }
   };
 
@@ -382,6 +563,13 @@ export const OrderDetailsPage = ({ orderId, onClose }) => {
                   >
                     Reject Order
                   </Button>
+                  <Button
+                    variant="outline"
+                    onClick={() => setOffersModalOpen(true)}
+                    className="text-xs py-1.5 px-4 font-bold flex items-center gap-1 border-brand-accent text-brand-accent hover:bg-brand-accent/5"
+                  >
+                    <Gift className="h-4 w-4" /> Offers
+                  </Button>
                 </>
               )}
 
@@ -530,6 +718,35 @@ export const OrderDetailsPage = ({ orderId, onClose }) => {
         </div>
       )}
 
+      {detectedOffer && !ignoreDetected && (
+        <div className="bg-emerald-50 border-2 border-emerald-300 rounded-2xl p-5 shadow-md flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="bg-emerald-600 p-2.5 rounded-xl text-white">
+              <Gift className="h-6 w-6" />
+            </div>
+            <div>
+              <h4 className="text-sm font-bold text-emerald-900">Eligible Offer Detected!</h4>
+              <p className="text-xs font-semibold text-emerald-700">{detectedOffer.title}</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handleApplyDetectedOffer}
+              disabled={isApplyingOffer}
+              className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2 px-4 rounded-xl text-xs shadow-sm transition-all"
+            >
+              {isApplyingOffer ? 'Applying...' : 'Apply Offer'}
+            </button>
+            <button
+              onClick={() => setIgnoreDetected(true)}
+              className="bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold py-2 px-4 rounded-xl text-xs transition-all"
+            >
+              Ignore Offer
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Invoice Grid Details */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         
@@ -580,21 +797,62 @@ export const OrderDetailsPage = ({ orderId, onClose }) => {
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-600 font-medium">
                   {items.map((item) => (
-                    <tr key={item.order_item_id}>
+                    <tr key={item.order_item_id} className={item.is_complimentary ? "bg-emerald-50/45" : ""}>
                       <td className="px-4 py-3">
-                        <span className="font-bold text-slate-800 block">{item.medicine_name}</span>
-                        <span className="block text-[10px] text-slate-400">{item.brand_name} • {item.pack_type}</span>
+                        <span className="font-bold text-slate-800 block flex items-center gap-1.5">
+                          {item.medicine_name}
+                          {item.is_complimentary === 1 && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                              <Gift className="h-3 w-3" /> Gifted
+                            </span>
+                          )}
+                        </span>
+                        <span className="block text-[10px] text-slate-400">
+                          {item.is_complimentary === 1 ? `Reason: ${item.offer_reason || 'Loyal Customer'}` : `${item.brand_name} • ${item.pack_type}`}
+                        </span>
                       </td>
                       <td className="px-4 py-3">{formatCurrency(item.unit_price)}</td>
                       <td className="px-4 py-3 font-semibold">{item.quantity} Packs</td>
                       <td className="px-4 py-3 font-mono">{item.hsn_code || '3004'}</td>
                       <td className="px-4 py-3">{item.gst_percentage}%</td>
-                      <td className="px-4 py-3 text-right font-bold text-slate-800">{formatCurrency(item.subtotal)}</td>
+                      <td className="px-4 py-3 text-right font-bold text-slate-800">
+                        {item.is_complimentary === 1 ? (
+                          <span className="text-emerald-750 font-bold">₹0.00</span>
+                        ) : (
+                          formatCurrency(item.subtotal)
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+
+            {order.status === 'NEW' && offersList.length > 0 && (
+              <div className="bg-emerald-50 border border-emerald-250 rounded-2xl p-5 mt-4 space-y-4 animate-fadein">
+                <div className="flex items-center gap-2 text-emerald-900 font-bold text-xs">
+                  <span className="text-emerald-700 font-bold">✔</span>
+                  <span>Complimentary Products Added</span>
+                </div>
+                <div className="divide-y divide-emerald-200 text-xs font-semibold text-slate-700">
+                  {offersList.map((off) => (
+                    <div key={off.order_offer_id} className="flex justify-between items-center py-3">
+                      <div className="space-y-0.5">
+                        <div className="font-bold text-slate-800">Medicine: {off.medicine_name}</div>
+                        <div className="text-slate-500">Quantity: {off.quantity} Packs</div>
+                        <div className="text-slate-500">Reason: {off.reason}</div>
+                      </div>
+                      <button
+                        onClick={() => handleRemoveOffer(off.order_offer_id)}
+                        className="text-danger hover:underline text-[10px] font-bold bg-white border border-danger/25 px-2.5 py-1 rounded-lg"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
@@ -1033,6 +1291,264 @@ export const OrderDetailsPage = ({ orderId, onClose }) => {
             </Button>
           </div>
         </form>
+      </Modal>
+
+      {/* Offers Management Modal */}
+      <Modal
+        isOpen={offersModalOpen}
+        onClose={() => setOffersModalOpen(false)}
+        title="Offers Management"
+        size="lg"
+      >
+        <div className="space-y-6 text-xs text-slate-600 font-semibold max-h-[80vh] overflow-y-auto pr-1">
+          
+          {/* Tab Selection Header */}
+          <div className="flex border-b border-slate-200 mb-4">
+            <button
+              type="button"
+              onClick={() => setOffersActiveTab('automatic')}
+              className={`flex-1 py-3 text-center text-xs font-bold uppercase tracking-wider border-b-2 transition-all ${
+                offersActiveTab === 'automatic'
+                  ? 'border-brand-accent text-brand-accent bg-slate-50'
+                  : 'border-transparent text-slate-400 hover:text-slate-600'
+              }`}
+            >
+              Automatic Offers
+            </button>
+            <button
+              type="button"
+              onClick={() => setOffersActiveTab('manual')}
+              className={`flex-1 py-3 text-center text-xs font-bold uppercase tracking-wider border-b-2 transition-all ${
+                offersActiveTab === 'manual'
+                  ? 'border-brand-accent text-brand-accent bg-slate-50'
+                  : 'border-transparent text-slate-400 hover:text-slate-600'
+              }`}
+            >
+              Manual Offers
+            </button>
+          </div>
+
+          {/* Automatic Offers Tab View */}
+          {offersActiveTab === 'automatic' && (
+            <div className="space-y-4">
+              {detectedOffer && !ignoreDetected ? (
+                <div className="bg-emerald-50 border-2 border-emerald-300 rounded-2xl p-5 shadow-sm space-y-4">
+                  <div className="flex items-center gap-3">
+                    <span className="text-emerald-700 text-base font-bold">✔</span>
+                    <div>
+                      <h4 className="text-xs font-bold text-emerald-900 uppercase tracking-wider">Eligible automatic offer detected</h4>
+                      <p className="text-xs font-semibold text-emerald-700 mt-1">{detectedOffer.title}</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={handleApplyDetectedOffer}
+                      disabled={isApplyingOffer}
+                      className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2 px-4 rounded-xl text-xs shadow-sm transition-all"
+                    >
+                      {isApplyingOffer ? 'Applying...' : 'Apply'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIgnoreDetected(true)}
+                      className="bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold py-2 px-4 rounded-xl text-xs transition-all"
+                    >
+                      Ignore
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-6 text-center text-slate-400 font-bold text-xs">
+                  No eligible automatic offers found.
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Manual Offers Tab View */}
+          {offersActiveTab === 'manual' && (
+            <form onSubmit={handleApplyOffer} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {/* Offer Type Dropdown */}
+                <div>
+                  <label className="block text-slate-500 mb-1">Offer Type</label>
+                  <select
+                    value={offerManualType}
+                    onChange={(e) => setOfferManualType(e.target.value)}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-brand-accent bg-slate-50 font-medium"
+                  >
+                    <option value="Complimentary Product">Complimentary Product</option>
+                    <option value="Complimentary Quantity">Complimentary Quantity</option>
+                    <option value="Flat Offer">Flat Offer</option>
+                    <option value="Percentage Offer">Percentage Offer</option>
+                  </select>
+                </div>
+
+                {/* Searchable Dropdown for Medicines */}
+                <div>
+                  <label className="block text-slate-500 mb-1">Search & Select Medicine</label>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      placeholder="Type to filter medicines..."
+                      value={searchMedicineQuery}
+                      onChange={(e) => setSearchMedicineQuery(e.target.value)}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-brand-accent bg-slate-50 font-medium"
+                    />
+                    {searchMedicineQuery && (
+                      <div className="absolute z-50 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-lg shadow-lg max-h-48 overflow-y-auto divide-y divide-slate-100">
+                        {medicinesList
+                          .filter(m => m.medicine_name.toLowerCase().includes(searchMedicineQuery.toLowerCase()))
+                          .map(m => (
+                            <button
+                              key={m.medicine_id}
+                              type="button"
+                              onClick={() => {
+                                setSelectedOfferProduct(String(m.medicine_id));
+                                setSearchMedicineQuery(m.medicine_name);
+                              }}
+                              className="w-full text-left px-3 py-2 hover:bg-slate-50 text-[11px] font-semibold text-slate-700"
+                            >
+                              {m.medicine_name} (Stock: {m.total_stock} Strips)
+                            </button>
+                          ))
+                        }
+                        {medicinesList.filter(m => m.medicine_name.toLowerCase().includes(searchMedicineQuery.toLowerCase())).length === 0 && (
+                          <div className="p-3 text-center text-slate-400 text-[11px]">No medicines match filter.</div>
+                        )}
+                      </div>
+                    )}
+                    {selectedOfferProduct && (
+                      <p className="text-[10px] text-brand-accent font-bold mt-1">
+                        Selected: {medicinesList.find(m => String(m.medicine_id) === String(selectedOfferProduct))?.medicine_name}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {/* Quantity */}
+                <div>
+                  <label className="block text-slate-500 mb-1">Quantity (Packs)</label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={offerQty}
+                    onChange={(e) => setOfferQty(parseInt(e.target.value) || 1)}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-brand-accent bg-slate-50 font-medium"
+                    required
+                  />
+                </div>
+
+                {/* Reason Dropdown */}
+                <div>
+                  <label className="block text-slate-500 mb-1">Reason</label>
+                  <select
+                    value={offerReason}
+                    onChange={(e) => setOfferReason(e.target.value)}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-brand-accent bg-slate-50 font-medium"
+                    required
+                  >
+                    <option value="Loyal Customer">Loyal Customer</option>
+                    <option value="Premium Customer">Premium Customer</option>
+                    <option value="Festival Gift">Festival Gift</option>
+                    <option value="Owner Special">Owner Special</option>
+                    <option value="Relationship Maintenance">Relationship Maintenance</option>
+                    <option value="Delayed Delivery Compensation">Delayed Delivery Compensation</option>
+                    <option value="Complaint Resolution">Complaint Resolution</option>
+                    <option value="Bulk Purchase Appreciation">Bulk Purchase Appreciation</option>
+                    <option value="Marketing Promotion">Marketing Promotion</option>
+                    <option value="Other">Other</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Conditional Notes Box if "Other" is selected */}
+              {offerReason === 'Other' && (
+                <div className="animate-fadein">
+                  <label className="block text-slate-500 mb-1">Notes (Mandatory for "Other")</label>
+                  <textarea
+                    value={offerNotes}
+                    onChange={(e) => setOfferNotes(e.target.value)}
+                    placeholder="Please specify custom reason details..."
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-brand-accent bg-slate-50 resize-none font-medium h-20"
+                    required
+                  ></textarea>
+                </div>
+              )}
+
+              {/* Optional Notes Box if "Other" is NOT selected */}
+              {offerReason !== 'Other' && (
+                <div>
+                  <label className="block text-slate-500 mb-1">Notes (Optional)</label>
+                  <textarea
+                    value={offerNotes}
+                    onChange={(e) => setOfferNotes(e.target.value)}
+                    placeholder="Provide additional details..."
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-brand-accent bg-slate-50 resize-none font-medium h-20"
+                  ></textarea>
+                </div>
+              )}
+
+              {/* Stock Availability Section */}
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-4">
+                <h5 className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">Stock Availability (Strips)</h5>
+                {selectedMedStock ? (
+                  <div className="grid grid-cols-3 gap-2 text-center text-xs">
+                    <div className="bg-white border border-slate-150 rounded-lg p-2">
+                      <span className="text-slate-400 block text-[10px] mb-0.5">Current Stock</span>
+                      <strong className="text-slate-800 font-bold">{selectedMedStock.currentStock}</strong>
+                    </div>
+                    <div className="bg-white border border-slate-150 rounded-lg p-2">
+                      <span className="text-slate-400 block text-[10px] mb-0.5">Reserved Stock</span>
+                      <strong className="text-amber-700 font-bold">{selectedMedStock.reservedStock}</strong>
+                    </div>
+                    <div className="bg-white border border-slate-150 rounded-lg p-2">
+                      <span className="text-slate-400 block text-[10px] mb-0.5">Available Stock</span>
+                      <strong className="text-emerald-700 font-bold">{selectedMedStock.availableStock}</strong>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-slate-400 italic text-[11px]">Please select a medicine to view stock status.</p>
+                )}
+              </div>
+
+              {/* Estimated Cost Section */}
+              {(() => {
+                const selectedMedObj = medicinesList.find(m => String(m.medicine_id) === String(selectedOfferProduct));
+                if (!selectedMedObj) return null;
+                const purchaseCostVal = parseFloat(selectedMedObj.purchase_price || 0.00);
+                const estimatedCost = purchaseCostVal * offerQty;
+                return (
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex justify-between items-center text-xs">
+                    <span className="text-slate-500 font-bold">Estimated Cost (Quantity × Purchase Price):</span>
+                    <strong className="text-brand-accent font-bold text-sm">{formatCurrency(estimatedCost)}</strong>
+                  </div>
+                );
+              })()}
+
+              <div className="flex justify-end gap-3 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setOffersModalOpen(false)}
+                  className="text-xs font-semibold text-slate-500 hover:underline"
+                >
+                  Cancel
+                </button>
+                <Button
+                  type="submit"
+                  isLoading={isApplyingOffer}
+                  className="px-5 text-xs py-3 bg-brand-accent hover:bg-brand-accent/90 text-white rounded-xl"
+                >
+                  Apply Offer
+                </Button>
+              </div>
+            </form>
+          )}
+
+        </div>
       </Modal>
     </div>
   );

@@ -17,15 +17,15 @@ export const CartPage = () => {
   const [placedOrderId, setPlacedOrderId] = useState(null);
   const [error, setError] = useState('');
 
-  const handleQtyChange = (medicineId, val, totalStock) => {
+  const handleQtyChange = (medicineId, buyBy, val, totalStock) => {
     if (val === '') {
-      updateQuantity(medicineId, 1);
+      updateQuantity(medicineId, buyBy, 1);
       return;
     }
     if (val.includes('.')) return;
     const qty = parseInt(val);
     if (isNaN(qty)) return;
-    updateQuantity(medicineId, qty);
+    updateQuantity(medicineId, buyBy, qty);
   };
 
   const handleClearCart = () => {
@@ -33,8 +33,8 @@ export const CartPage = () => {
     showToast('Wholesale order cart cleared.', 'warning');
   };
 
-  const handleRemoveItem = (id, name) => {
-    removeFromCart(id);
+  const handleRemoveItem = (id, buyBy, name) => {
+    removeFromCart(id, buyBy);
     showToast(`Removed ${name} from cart.`, 'info');
   };
 
@@ -43,10 +43,11 @@ export const CartPage = () => {
     setIsLoading(true);
 
     try {
-      // Re-map items to API requirements: [{ medicine_id, quantity }]
+      // Re-map items to API requirements: [{ medicine_id, quantity, buy_by }]
       const apiItems = cartItems.map(i => ({
         medicine_id: i.medicine_id,
-        quantity: i.quantity
+        quantity: i.quantity,
+        buy_by: i.buy_by || 'PACK'
       }));
 
       const res = await orderService.place(apiItems, notes);
@@ -134,57 +135,66 @@ export const CartPage = () => {
               </div>
 
               <div className="divide-y divide-slate-100">
-                {cartItems.map((item) => (
-                  <div key={item.medicine_id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div className="space-y-1">
-                      <p className="text-sm font-bold text-slate-800">{item.medicine_name}</p>
-                      <p className="text-xs text-slate-400">Brand: {item.brand_name} • Pack: {item.pack_type}</p>
-                      <p className="text-xs text-slate-500">Unit wholesale rate: {formatCurrency(item.wholesale_price)} (GST: {item.gst_percentage}%)</p>
-                    </div>
-
-                    <div className="flex items-center justify-between sm:justify-end gap-6">
-                      {/* Quantity input */}
-                      <div className="flex items-center border border-slate-300 rounded-lg p-0.5 bg-slate-50">
-                        <button
-                          onClick={() => updateQuantity(item.medicine_id, item.quantity - 1)}
-                          disabled={item.quantity <= 1}
-                          className="h-7 w-7 text-xs font-bold text-slate-500 hover:bg-slate-100 disabled:opacity-30 disabled:hover:bg-transparent rounded flex items-center justify-center"
-                        >
-                          -
-                        </button>
-                        <input
-                          type="number"
-                          min={1}
-                          max={item.total_stock}
-                          value={item.quantity}
-                          onChange={(e) => handleQtyChange(item.medicine_id, e.target.value, item.total_stock)}
-                          className="w-12 text-center text-xs font-bold text-slate-700 bg-transparent focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                        />
-                        <button
-                          onClick={() => updateQuantity(item.medicine_id, item.quantity + 1)}
-                          disabled={item.quantity >= item.total_stock}
-                          className="h-7 w-7 text-xs font-bold text-slate-500 hover:bg-slate-100 disabled:opacity-30 disabled:hover:bg-transparent rounded flex items-center justify-center"
-                        >
-                          +
-                        </button>
+                {cartItems.map((item) => {
+                  const isStrip = item.buy_by === 'STRIP';
+                  const maxQty = isStrip ? item.total_stock : Math.floor(item.total_stock / (item.pack_size || 20));
+                  return (
+                    <div key={`${item.medicine_id}-${item.buy_by}`} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <p className="text-sm font-bold text-slate-800">{item.medicine_name}</p>
+                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${isStrip ? 'bg-indigo-50 text-indigo-600 border border-indigo-200' : 'bg-emerald-50 text-emerald-600 border border-emerald-200'}`}>
+                            {item.buy_by}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-400">Brand: {item.brand_name} • Pack: {item.pack_type}</p>
+                        <p className="text-xs text-slate-500">Unit rate: {formatCurrency(item.wholesale_price)} (GST: {item.gst_percentage}%)</p>
                       </div>
 
-                      {/* Item Total */}
-                      <div className="text-right w-24">
-                        <p className="text-xs text-slate-400">Subtotal</p>
-                        <p className="text-sm font-bold text-slate-800">{formatCurrency(item.wholesale_price * item.quantity)}</p>
-                      </div>
+                      <div className="flex items-center justify-between sm:justify-end gap-6">
+                        {/* Quantity input */}
+                        <div className="flex items-center border border-slate-300 rounded-lg p-0.5 bg-slate-50">
+                          <button
+                            onClick={() => updateQuantity(item.medicine_id, item.buy_by, item.quantity - 1)}
+                            disabled={item.quantity <= 1}
+                            className="h-7 w-7 text-xs font-bold text-slate-500 hover:bg-slate-100 disabled:opacity-30 disabled:hover:bg-transparent rounded flex items-center justify-center"
+                          >
+                            -
+                          </button>
+                          <input
+                            type="number"
+                            min={1}
+                            max={maxQty}
+                            value={item.quantity}
+                            onChange={(e) => handleQtyChange(item.medicine_id, item.buy_by, e.target.value, item.total_stock)}
+                            className="w-12 text-center text-xs font-bold text-slate-700 bg-transparent focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                          />
+                          <button
+                            onClick={() => updateQuantity(item.medicine_id, item.buy_by, item.quantity + 1)}
+                            disabled={item.quantity >= maxQty}
+                            className="h-7 w-7 text-xs font-bold text-slate-500 hover:bg-slate-100 disabled:opacity-30 disabled:hover:bg-transparent rounded flex items-center justify-center"
+                          >
+                            +
+                          </button>
+                        </div>
 
-                      {/* Remove Button */}
-                      <button
-                        onClick={() => handleRemoveItem(item.medicine_id, item.medicine_name)}
-                        className="text-slate-400 hover:text-danger p-1"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                        {/* Item Total */}
+                        <div className="text-right w-24">
+                          <p className="text-xs text-slate-400">Subtotal</p>
+                          <p className="text-sm font-bold text-slate-800">{formatCurrency(item.wholesale_price * item.quantity)}</p>
+                        </div>
+
+                        {/* Remove Button */}
+                        <button
+                          onClick={() => handleRemoveItem(item.medicine_id, item.buy_by, item.medicine_name)}
+                          className="text-slate-400 hover:text-danger p-1"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
 

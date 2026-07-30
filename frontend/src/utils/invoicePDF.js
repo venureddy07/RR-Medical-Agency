@@ -79,7 +79,15 @@ export const downloadInvoicePDF = (order, items, allocations) => {
   doc.setFont("helvetica", "normal");
   y += 8;
 
-  items.forEach((item, index) => {
+  // Separate regular items from complimentary products
+  const purchasedItems = items.filter(item => item.is_complimentary !== 1);
+  const complimentaryItems = items.filter(item => item.is_complimentary === 1);
+
+  // Line Items Table Rows (Purchased Products)
+  doc.setFont("helvetica", "normal");
+  y += 8;
+
+  purchasedItems.forEach((item, index) => {
     // Find allocated batch details for this item
     const itemAlloc = allocations.filter(a => a.medicine_id === item.medicine_id);
     const batchNo = itemAlloc.map(a => a.batch_number).join(', ') || 'N/A';
@@ -99,6 +107,40 @@ export const downloadInvoicePDF = (order, items, allocations) => {
     doc.text(`₹${parseFloat(item.subtotal).toFixed(2)}`, 180, y + 5.5);
     y += 8;
   });
+
+  // Render Complimentary Section if items exist
+  if (complimentaryItems.length > 0) {
+    y += 4;
+    doc.setFillColor(240, 253, 244); // light green bg
+    doc.rect(14, y, 182, 8, "F");
+    
+    doc.setFont("helvetica", "bold");
+    doc.setTextColor(21, 128, 61); // emerald-700
+    doc.text("Complimentary Products (Special Offers / Gifts)", 16, y + 5.5);
+    doc.setTextColor(navyColor[0], navyColor[1], navyColor[2]);
+    doc.setFont("helvetica", "normal");
+    y += 8;
+
+    complimentaryItems.forEach((item, index) => {
+      // Find allocated batch details for free item
+      const itemAlloc = allocations.filter(a => a.medicine_id === item.medicine_id && a.order_item_id === item.order_item_id);
+      const batchNo = itemAlloc.map(a => a.batch_number).join(', ') || 'N/A';
+      const expiry = itemAlloc.map(a => a.expiry_date ? a.expiry_date.split('T')[0] : '').filter(Boolean).join(', ') || 'N/A';
+
+      if (index % 2 === 1) {
+        doc.setFillColor(240, 253, 244);
+        doc.rect(14, y, 182, 8, "F");
+      }
+
+      doc.text(`${item.medicine_name} (${item.offer_reason || 'Loyal Customer'})`, 16, y + 5.5);
+      doc.text(batchNo, 70, y + 5.5);
+      doc.text(expiry, 108, y + 5.5);
+      doc.text(`${item.quantity} Packs`, 140, y + 5.5);
+      doc.text("₹0.00", 160, y + 5.5);
+      doc.text("₹0.00 (Gift)", 180, y + 5.5);
+      y += 8;
+    });
+  }
 
   // Divider Line
   doc.setDrawColor(226, 232, 240); // slate-200

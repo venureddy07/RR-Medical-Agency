@@ -57,6 +57,9 @@ export const placeOrder = async (req, res, next) => {
       }
 
       const medicine = medRows[0];
+      const buyBy = item.buy_by || 'PACK';
+      const isStrip = buyBy === 'STRIP';
+      const packSize = parseInt(medicine.pack_size) || 20;
 
       if (!Number.isInteger(item.quantity) || item.quantity < 1) {
         await connection.rollback();
@@ -65,19 +68,27 @@ export const placeOrder = async (req, res, next) => {
         });
       }
 
-      // Check current overall stock level
-      if (medicine.total_stock < item.quantity) {
+      const totalStripsRequested = isStrip ? item.quantity : item.quantity * packSize;
+
+      // Check current overall stock level (which is in Strips!)
+      if (medicine.total_stock < totalStripsRequested) {
         await connection.rollback();
         return res.status(400).json({ 
-          message: "Requested quantity exceeds available stock."
+          message: `Requested quantity for ${medicine.medicine_name} exceeds available stock.`
         });
       }
+
+      const unitPrice = isStrip ? parseFloat(medicine.selling_price_strip) : parseFloat(medicine.wholesale_price);
+      const purchasePriceVal = isStrip ? parseFloat(medicine.purchase_price_strip) : parseFloat(medicine.purchase_price);
 
       validatedItems.push({
         medicine_id: medicine.medicine_id,
         quantity: item.quantity,
-        wholesale_price: medicine.wholesale_price,
-        gst_percentage: medicine.gst_percentage
+        wholesale_price: unitPrice,
+        gst_percentage: parseFloat(medicine.gst_percentage || 12.00),
+        buy_by: buyBy,
+        purchase_price: purchasePriceVal,
+        total_strips: totalStripsRequested
       });
     }
 
@@ -93,21 +104,41 @@ export const placeOrder = async (req, res, next) => {
 
     const calculated = orderCalculationService.calculateOrder(validatedItems, discountPercentage);
 
+    // Calculate aggregated margins
+    let totalPurchaseCost = 0;
+    for (const item of calculated.items) {
+      const itemPurchaseCost = item.quantity * item.purchase_price;
+      totalPurchaseCost += itemPurchaseCost;
+    }
+    const orderGrossProfit = calculated.subtotal - totalPurchaseCost;
+    const orderProfitPercentage = calculated.subtotal > 0 ? (orderGrossProfit / calculated.subtotal) * 100 : 0.00;
+
     // Insert order metadata
     const [orderResult] = await connection.query(
-      `INSERT INTO orders (customer_id, subtotal, gst_amount, total_amount, priority, status, admin_notes, discount_percentage, discount_amount, discount_type) 
-       VALUES (?, ?, ?, ?, ?, 'NEW', ?, ?, ?, ?)`,
-      [customerId, calculated.subtotal, calculated.gst_amount, calculated.total_amount, priority, notes || '', calculated.discount_percentage, calculated.discount_amount, discountType]
+      `INSERT INTO orders (customer_id, subtotal, gst_amount, total_amount, priority, status, admin_notes, discount_percentage, discount_amount, discount_type, purchase_cost, gross_profit, profit_percentage) 
+       VALUES (?, ?, ?, ?, ?, 'NEW', ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        customerId, calculated.subtotal, calculated.gst_amount, calculated.total_amount, priority, notes || '', 
+        calculated.discount_percentage, calculated.discount_amount, discountType,
+        totalPurchaseCost, orderGrossProfit, orderProfitPercentage
+      ]
     );
 
     const orderId = orderResult.insertId;
 
-    // Insert order items
+    // Insert order items with margins
     for (const item of calculated.items) {
+      const itemPurchaseCost = item.quantity * item.purchase_price;
+      const itemGrossProfit = item.subtotal - itemPurchaseCost;
+      const itemProfitPercentage = item.subtotal > 0 ? (itemGrossProfit / item.subtotal) * 100 : 0.00;
+
       await connection.query(
-        `INSERT INTO order_items (order_id, medicine_id, quantity, unit_price, gst_percentage, subtotal) 
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [orderId, item.medicine_id, item.quantity, item.wholesale_price, item.gst_percentage, item.subtotal]
+        `INSERT INTO order_items (order_id, medicine_id, quantity, unit_price, gst_percentage, subtotal, buy_by, purchase_cost, gross_profit, profit_percentage) 
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          orderId, item.medicine_id, item.quantity, item.wholesale_price, item.gst_percentage, item.subtotal,
+          item.buy_by, itemPurchaseCost, itemGrossProfit, itemProfitPercentage
+        ]
       );
     }
 
@@ -222,12 +253,22 @@ export const getOrderById = async (req, res, next) => {
       [id]
     );
 
+    // Fetch applied offers if they exist
+    const [offers] = await db.query(
+      `SELECT oo.*, m.medicine_name 
+       FROM order_offers oo
+       JOIN medicines m ON oo.medicine_id = m.medicine_id
+       WHERE oo.order_id = ?`,
+      [id]
+    );
+
     res.json({
       order: orders[0],
       items,
       allocations,
       timeline,
-      delivery: delivery[0] || null
+      delivery: delivery[0] || null,
+      offers
     });
   } catch (error) {
     next(error);
@@ -275,7 +316,7 @@ export const acceptOrder = async (req, res, next) => {
 
     // Fetch order items with prices and tax details
     const [items] = await connection.query(
-      'SELECT order_item_id, medicine_id, quantity, unit_price as wholesale_price, gst_percentage FROM order_items WHERE order_id = ?',
+      'SELECT order_item_id, medicine_id, quantity, unit_price as wholesale_price, gst_percentage, buy_by FROM order_items WHERE order_id = ?',
       [id]
     );
 
@@ -283,14 +324,63 @@ export const acceptOrder = async (req, res, next) => {
 
     // Apply FEFO stock allocation for each medicine ordered
     for (const item of items) {
+      const [meds] = await connection.query("SELECT pack_size FROM medicines WHERE medicine_id = ?", [item.medicine_id]);
+      const packSize = meds.length > 0 ? (meds[0].pack_size || 20) : 20;
+      
+      const isStrip = item.buy_by === 'STRIP';
+      const stripsToAllocate = isStrip ? item.quantity : item.quantity * packSize;
+
       await fefoService.allocateStock(
         connection,
         id,
         item.order_item_id,
         item.medicine_id,
-        item.quantity,
+        stripsToAllocate,
         performUser
       );
+    }
+
+    // Fetch and process applied B2B offers
+    const [appliedOffers] = await connection.query(
+      'SELECT * FROM order_offers WHERE order_id = ?',
+      [id]
+    );
+
+    for (const offer of appliedOffers) {
+      const [insertResult] = await connection.query(
+        `INSERT INTO order_items (order_id, medicine_id, quantity, unit_price, gst_percentage, subtotal, buy_by, purchase_cost, gross_profit, profit_percentage, is_complimentary, offer_reason)
+         VALUES (?, ?, ?, 0.00, 0.00, 0.00, 'PACK', ?, ?, -100.00, 1, ?)`,
+        [id, offer.medicine_id, offer.quantity, offer.estimated_cost, -offer.estimated_cost, offer.reason]
+      );
+      const complimentaryItemId = insertResult.insertId;
+
+      const [meds] = await connection.query("SELECT pack_size FROM medicines WHERE medicine_id = ?", [offer.medicine_id]);
+      const packSize = meds.length > 0 ? (meds[0].pack_size || 20) : 20;
+      const stripsToAllocate = offer.quantity * packSize;
+
+      await fefoService.allocateStock(
+        connection,
+        id,
+        complimentaryItemId,
+        offer.medicine_id,
+        stripsToAllocate,
+        performUser
+      );
+
+      // Update order_offers batch allocations mapping
+      const [allocRows] = await connection.query(
+        `SELECT ba.batch_id, b.batch_number 
+         FROM batch_allocations ba
+         JOIN batches b ON ba.batch_id = b.batch_id
+         WHERE ba.order_item_id = ?`,
+        [complimentaryItemId]
+      );
+      if (allocRows.length > 0) {
+        await connection.query(
+          "UPDATE order_offers SET batch_id = ?, batch_number = ? WHERE order_offer_id = ?",
+          [allocRows[0].batch_id, allocRows[0].batch_number, offer.order_offer_id]
+        );
+      }
     }
 
     // Validate and calculate discount/total on the backend
@@ -304,7 +394,21 @@ export const acceptOrder = async (req, res, next) => {
     const approvedBy = req.user.staff_name || req.user.email || 'ADMIN';
     const approvedRole = req.user.role;
 
-    // Update order status to ACCEPTED, write discount and approval fields
+    // Recalculate order's aggregated profit parameters including complimentary costs
+    const [allOrderItems] = await connection.query(
+      "SELECT purchase_cost, subtotal FROM order_items WHERE order_id = ?",
+      [id]
+    );
+    let totalOrderPurchaseCost = 0;
+    let totalOrderSubtotal = 0;
+    for (const oi of allOrderItems) {
+      totalOrderPurchaseCost += parseFloat(oi.purchase_cost || 0);
+      totalOrderSubtotal += parseFloat(oi.subtotal || 0);
+    }
+    const orderGrossProfit = totalOrderSubtotal - totalOrderPurchaseCost;
+    const orderProfitPercentage = totalOrderSubtotal > 0 ? (orderGrossProfit / totalOrderSubtotal) * 100 : 0.00;
+
+    // Update order status to ACCEPTED, write discount, approval fields, and profits
     await connection.query(
       `UPDATE orders 
        SET status = "ACCEPTED",
@@ -315,7 +419,10 @@ export const acceptOrder = async (req, res, next) => {
            discount_applied_by = ?,
            approved_by = ?,
            approved_role = ?,
-           approved_at = CURRENT_TIMESTAMP
+           approved_at = CURRENT_TIMESTAMP,
+           purchase_cost = ?,
+           gross_profit = ?,
+           profit_percentage = ?
        WHERE order_id = ?`,
       [
         calculated.discount_percentage,
@@ -325,6 +432,9 @@ export const acceptOrder = async (req, res, next) => {
         req.user.user_id,
         approvedBy,
         approvedRole,
+        totalOrderPurchaseCost,
+        orderGrossProfit,
+        orderProfitPercentage,
         id
       ]
     );
@@ -338,11 +448,16 @@ export const acceptOrder = async (req, res, next) => {
 
     // Auto-generate invoice and ledger debit entry
     const invNumber = `INV-${String(id).padStart(6, '0')}`;
-    const dueDate = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000);
+    const [custInfo] = await connection.query(
+      'SELECT credit_period FROM customers WHERE customer_id = ?',
+      [order.customer_id]
+    );
+    const creditPeriod = custInfo.length > 0 ? (custInfo[0].credit_period || 30) : 30;
+    const dueDate = new Date(Date.now() + creditPeriod * 24 * 60 * 60 * 1000);
     await connection.query(
-      `INSERT INTO invoices (invoice_number, order_id, customer_id, due_date, total_amount, paid_amount, balance_amount, status)
-       VALUES (?, ?, ?, ?, ?, 0.00, ?, 'Pending')`,
-      [invNumber, id, order.customer_id, dueDate, calculated.total_amount, calculated.total_amount]
+      `INSERT INTO invoices (invoice_number, order_id, customer_id, due_date, total_amount, paid_amount, balance_amount, status, credit_period, outstanding_amount)
+       VALUES (?, ?, ?, ?, ?, 0.00, ?, 'Pending', ?, ?)`,
+      [invNumber, id, order.customer_id, dueDate, calculated.total_amount, calculated.total_amount, creditPeriod, calculated.total_amount]
     );
 
     // Get latest ledger balance

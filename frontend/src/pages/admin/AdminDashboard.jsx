@@ -71,6 +71,8 @@ export const AdminDashboard = () => {
     recentConversations: []
   });
 
+  const [analytics, setAnalytics] = useState(null);
+
   // Dynamic Chart States
   const [salesTrendData, setSalesTrendData] = useState([]);
   const [orderStatusData, setOrderStatusData] = useState([]);
@@ -149,6 +151,9 @@ export const AdminDashboard = () => {
         // Fetch low stock list
         const lowStock = await inventoryService.getLowStock();
         setLowStockList(lowStock.slice(0, 5));
+
+        const analyticsRes = await reportService.get('/reports/dashboard-analytics');
+        setAnalytics(analyticsRes.data);
 
         // Fetch expiry alerts
         const expiryAlerts = await inventoryService.getExpiryAlerts();
@@ -535,6 +540,120 @@ export const AdminDashboard = () => {
         })}
       </div>
 
+      {/* 1. SALES & PROFITABILITY KPI CARDS */}
+      {analytics && (
+        <div className="space-y-4 mt-6">
+          <h2 className="text-base font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
+            <TrendingUp className="h-5 w-5 text-indigo-600" />
+            Executive Sales & Profit Analytics
+          </h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            {[
+              { name: "Today's Sales", val: formatCurrency(analytics.cards.todaySales), color: 'border-l-4 border-indigo-500', desc: 'Total invoice revenue generated today' },
+              { name: "Today's Net Profit", val: formatCurrency(analytics.cards.todayProfit), color: 'border-l-4 border-emerald-500', desc: 'Today gross profit margin generated' },
+              { name: "Monthly Sales", val: formatCurrency(analytics.cards.monthlySales), color: 'border-l-4 border-purple-500', desc: 'Total revenue this calendar month' },
+              { name: "Monthly Net Profit", val: formatCurrency(analytics.cards.monthlyProfit), color: 'border-l-4 border-cyan-500', desc: 'Monthly gross profit margin generated' },
+            ].map((card, idx) => (
+              <Card key={idx} className={`p-4 bg-white border border-slate-200 dark:border-slate-700 shadow-sm ${card.color}`}>
+                <p className="text-xs text-slate-400 font-bold uppercase tracking-wider">{card.name}</p>
+                <p className="text-2xl font-black text-slate-800 dark:text-slate-100 mt-2">{card.val}</p>
+                <p className="text-[10px] text-slate-400 mt-1">{card.desc}</p>
+              </Card>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 2. PAYMENT COLLECTIONS & CREDIT RISK ANALYTICS */}
+      {analytics && (
+        <div className="space-y-4 mt-6">
+          <h2 className="text-base font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
+            <Landmark className="h-5 w-5 text-indigo-600" />
+            B2B Smart Payments & Collections Risk Metrics
+          </h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            <Card className="p-4 bg-white border border-slate-200 dark:border-slate-700 shadow-sm">
+              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Outstanding Payments</p>
+              <p className="text-lg font-black text-slate-800 dark:text-slate-100 mt-1">{formatCurrency(analytics.cards.outstandingPayments)}</p>
+              <div className="flex justify-between text-[10px] text-slate-500 mt-2 border-t pt-2">
+                <span>Credit Period Limit:</span>
+                <span className="font-bold">{formatCurrency(analytics.cards.availableCredit)} available</span>
+              </div>
+            </Card>
+
+            <Card className="p-4 bg-white border border-slate-200 dark:border-slate-700 shadow-sm">
+              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Overdue Balance</p>
+              <p className="text-lg font-black text-rose-600 mt-1">{formatCurrency(analytics.cards.overdueAmount)}</p>
+              <div className="flex justify-between text-[10px] text-slate-500 mt-2 border-t pt-2">
+                <span>Due Today:</span>
+                <span className="font-bold text-amber-600">{analytics.cards.invoicesDueTodayCount} Invoices</span>
+              </div>
+            </Card>
+
+            <Card className="p-4 bg-white border border-slate-200 dark:border-slate-700 shadow-sm">
+              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Collection Efficiency %</p>
+              <p className="text-lg font-black text-indigo-600 mt-1">{analytics.paymentAnalytics.collectionEfficiencyPercentage}%</p>
+              <div className="flex justify-between text-[10px] text-slate-500 mt-2 border-t pt-2">
+                <span>Avg Collection Days:</span>
+                <span className="font-bold">{analytics.paymentAnalytics.averageCollectionPeriodDays} Days</span>
+              </div>
+            </Card>
+
+            <Card className="p-4 bg-white border border-slate-200 dark:border-slate-700 shadow-sm">
+              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Longest Overdue Account</p>
+              <p className="text-xs font-bold text-slate-700 dark:text-slate-300 mt-2 truncate">{analytics.paymentAnalytics.longestOverdueCustomer}</p>
+              <div className="flex justify-between text-[10px] text-slate-500 mt-1 border-t pt-1">
+                <span>Overdue Invoice:</span>
+                <span className="font-semibold text-rose-500">{analytics.paymentAnalytics.longestOverdueInvoice} ({analytics.paymentAnalytics.longestOverdueDays} Days)</span>
+              </div>
+            </Card>
+          </div>
+        </div>
+      )}
+
+      {/* 3. WAREHOUSE INVENTORY VALUATION */}
+      {analytics && (
+        <div className="space-y-4 mt-6">
+          <h2 className="text-base font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
+            <Boxes className="h-5 w-5 text-indigo-600" />
+            Pharmaceutical Stock Valuations (HSN / FIFO ready)
+          </h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-7 gap-4">
+            {[
+              { name: 'Stock Purchase Value', val: formatCurrency(analytics.inventoryValuation.purchaseValue), desc: 'Total cost price value of current stock', color: 'text-slate-800' },
+              { name: 'Stock Selling Value', val: formatCurrency(analytics.inventoryValuation.sellingValue), desc: 'Total wholesale retail value of stock', color: 'text-brand-blue' },
+              { name: 'Expected Gross Margin', val: formatCurrency(analytics.inventoryValuation.expectedProfit), desc: 'Total expected profit of stock', color: 'text-emerald-600' },
+              { name: 'Expired Stock Value', val: formatCurrency(analytics.inventoryValuation.expiredStockValue), desc: 'Cost of expired batches (loss)', color: 'text-red-500' },
+              { name: 'Near Expiry Stock (30d)', val: formatCurrency(analytics.inventoryValuation.nearExpiryStockValue), desc: 'Valuation of batches expiring in 30 days', color: 'text-amber-500' },
+            ].map((v, idx) => (
+              <Card key={idx} className="p-4 bg-white border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col justify-between">
+                <div>
+                  <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{v.name}</p>
+                  <p className={`text-sm font-black ${v.color} mt-2`}>{v.val}</p>
+                </div>
+                <p className="text-[9px] text-slate-400 mt-2 border-t pt-1">{v.desc}</p>
+              </Card>
+            ))}
+
+            <Card className="p-4 bg-white border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col justify-between">
+              <div>
+                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Top Selling Medicine</p>
+                <p className="text-xs font-black text-indigo-600 mt-2 truncate">{analytics.cards.topSellingMedicine}</p>
+              </div>
+              <p className="text-[9px] text-slate-400 mt-2 border-t pt-1">Highest total sales volume</p>
+            </Card>
+
+            <Card className="p-4 bg-white border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col justify-between">
+              <div>
+                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Top Profitable Medicine</p>
+                <p className="text-xs font-black text-emerald-600 mt-2 truncate">{analytics.cards.topProfitableMedicine}</p>
+              </div>
+              <p className="text-[9px] text-slate-400 mt-2 border-t pt-1">Highest gross margin generated</p>
+            </Card>
+          </div>
+        </div>
+      )}
+
       {/* Recharts Trends */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Sales Chart */}
@@ -704,6 +823,91 @@ export const AdminDashboard = () => {
           </div>
         </Card>
       </div>
+
+      {/* Business Owner Graphs Panel */}
+      {analytics && (
+        <div className="space-y-6 mt-6">
+          <h2 className="text-base font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
+            <TrendingUp className="h-5 w-5 text-indigo-600" />
+            Executive Financial & Performance Charts
+          </h2>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* Sales vs Profit Comparison Chart (Monthly) */}
+            <Card className="space-y-4 bg-white border border-slate-200 p-4 shadow-sm">
+              <h3 className="text-sm font-bold text-slate-800 border-b border-slate-100 pb-3">Monthly Sales vs Profit Comparison</h3>
+              <div className="h-72 w-full text-xs">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={analytics.monthlyTrend}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={theme === 'dark' ? '#334155' : '#E2E8F0'} />
+                    <XAxis dataKey="name" stroke={theme === 'dark' ? '#CBD5E1' : '#94A3B8'} />
+                    <YAxis stroke={theme === 'dark' ? '#CBD5E1' : '#94A3B8'} />
+                    <Tooltip contentStyle={theme === 'dark' ? { backgroundColor: '#1E293B', borderColor: '#334155', color: '#F8FAFC' } : {}} />
+                    <Legend />
+                    <Line type="monotone" dataKey="Sales" stroke="#3b82f6" strokeWidth={3} dot={{ r: 4 }} activeDot={{ r: 6 }} name="Monthly Revenue" />
+                    <Line type="monotone" dataKey="Profit" stroke="#10b981" strokeWidth={3} dot={{ r: 4 }} activeDot={{ r: 6 }} name="Monthly Profit" />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </Card>
+
+            {/* Daily Sales & Profit Chart */}
+            <Card className="space-y-4 bg-white border border-slate-200 p-4 shadow-sm">
+              <h3 className="text-sm font-bold text-slate-800 border-b border-slate-100 pb-3">Daily Sales & Profit Trend (Last 15 Days)</h3>
+              <div className="h-72 w-full text-xs">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={analytics.dailyTrend}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={theme === 'dark' ? '#334155' : '#E2E8F0'} />
+                    <XAxis dataKey="name" stroke={theme === 'dark' ? '#CBD5E1' : '#94A3B8'} />
+                    <YAxis stroke={theme === 'dark' ? '#CBD5E1' : '#94A3B8'} />
+                    <Tooltip contentStyle={theme === 'dark' ? { backgroundColor: '#1E293B', borderColor: '#334155', color: '#F8FAFC' } : {}} />
+                    <Legend />
+                    <Line type="monotone" dataKey="Sales" stroke="#6366f1" strokeWidth={2.5} dot={{ r: 3 }} activeDot={{ r: 5 }} name="Daily Revenue" />
+                    <Line type="monotone" dataKey="Profit" stroke="#10b981" strokeWidth={2.5} dot={{ r: 3 }} activeDot={{ r: 5 }} name="Daily Profit" />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </Card>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* Top Customers Chart */}
+            <Card className="space-y-4 bg-white border border-slate-200 p-4 shadow-sm">
+              <h3 className="text-sm font-bold text-slate-800 border-b border-slate-100 pb-3">Top 5 B2B Customer Stores (By Revenue)</h3>
+              <div className="h-72 w-full text-xs">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={analytics.topCustomers}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={theme === 'dark' ? '#334155' : '#E2E8F0'} />
+                    <XAxis dataKey="name" stroke={theme === 'dark' ? '#CBD5E1' : '#94A3B8'} />
+                    <YAxis stroke={theme === 'dark' ? '#CBD5E1' : '#94A3B8'} />
+                    <Tooltip contentStyle={theme === 'dark' ? { backgroundColor: '#1E293B', borderColor: '#334155', color: '#F8FAFC' } : {}} />
+                    <Legend />
+                    <Bar dataKey="Sales" fill="#8b5cf6" radius={[4, 4, 0, 0]} name="Total Purchases" />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </Card>
+
+            {/* Top Selling & Profitable Medicines */}
+            <Card className="space-y-4 bg-white border border-slate-200 p-4 shadow-sm">
+              <h3 className="text-sm font-bold text-slate-800 border-b border-slate-100 pb-3">Top Selling vs Profitable Medicines Comparison</h3>
+              <div className="h-72 w-full text-xs">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={analytics.topSellingMedicines}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={theme === 'dark' ? '#334155' : '#E2E8F0'} />
+                    <XAxis dataKey="name" stroke={theme === 'dark' ? '#CBD5E1' : '#94A3B8'} />
+                    <YAxis stroke={theme === 'dark' ? '#CBD5E1' : '#94A3B8'} />
+                    <Tooltip contentStyle={theme === 'dark' ? { backgroundColor: '#1E293B', borderColor: '#334155', color: '#F8FAFC' } : {}} />
+                    <Legend />
+                    <Bar dataKey="Sales" fill="#3b82f6" radius={[4, 4, 0, 0]} name="Revenue" />
+                    <Bar dataKey="Profit" fill="#10b981" radius={[4, 4, 0, 0]} name="Gross Profit" />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </Card>
+          </div>
+        </div>
+      )}
 
       {/* Support Center Helpdesk Widget */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mt-6">

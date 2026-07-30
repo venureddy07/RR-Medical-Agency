@@ -13,7 +13,7 @@ import paymentService from '../../services/paymentService.js';
 import customerService from '../../services/customerService.js';
 import orderService from '../../services/orderService.js';
 import { formatCurrency } from '../../utils/formatCurrency.js';
-import { formatDate } from '../../utils/formatDate.js';
+import { formatDate, formatOverdueDays } from '../../utils/formatDate.js';
 import StatusBadge from '../../components/ui/StatusBadge.jsx';
 import Modal from '../../components/ui/Modal.jsx';
 import { downloadInvoicePDF, downloadReceiptPDF } from '../../utils/paymentPDF.js';
@@ -743,7 +743,11 @@ export const AdminPaymentsPage = () => {
                         </td>
                         <td className="px-6 py-4 text-slate-500">{formatDate(inv.invoice_date).split(',')[0]}</td>
                         <td className="px-6 py-4 text-slate-500 font-medium">
-                          {formatDate(inv.due_date).split(',')[0]}
+                          <div>{formatDate(inv.due_date).split(',')[0]}</div>
+                          <div className="text-[10px] text-slate-400 mt-0.5">Term: {inv.credit_period || 30} Days</div>
+                          <div className={`text-[10px] font-bold mt-0.5 ${inv.status === 'Paid' ? 'text-green-600 font-medium' : (inv.status === 'Overdue' ? 'text-red-500 font-bold' : 'text-blue-500 font-bold')}`}>
+                            {formatOverdueDays(inv.due_date, inv.status)}
+                          </div>
                           {inv.payment_extension_requested === 1 && inv.status !== 'Paid' && (
                             <span className="ml-1.5 inline-block bg-amber-50 text-amber-700 border border-amber-200 px-1 rounded text-[8px] font-bold">EXT REQ</span>
                           )}

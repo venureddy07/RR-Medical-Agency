@@ -224,3 +224,222 @@ export const getDiscountReport = async (req, res, next) => {
     next(error);
   }
 };
+
+export const getDashboardAnalytics = async (req, res, next) => {
+  try {
+    const todayStr = new Date().toISOString().split('T')[0];
+    const currentMonthStart = new Date();
+    currentMonthStart.setDate(1);
+    const monthStartStr = currentMonthStart.toISOString().split('T')[0];
+
+    // 1. Sales & Profit metrics
+    const [salesStats] = await db.query(`
+      SELECT 
+        COALESCE(SUM(CASE WHEN DATE(order_date) = ? THEN total_amount ELSE 0 END), 0) as todaySales,
+        COALESCE(SUM(CASE WHEN DATE(order_date) = ? THEN gross_profit ELSE 0 END), 0) as todayProfit,
+        COALESCE(SUM(CASE WHEN DATE(order_date) >= ? THEN total_amount ELSE 0 END), 0) as monthlySales,
+        COALESCE(SUM(CASE WHEN DATE(order_date) >= ? THEN gross_profit ELSE 0 END), 0) as monthlyProfit
+      FROM orders
+      WHERE status NOT IN ('REJECTED', 'CANCELLED')
+    `, [todayStr, todayStr, monthStartStr, monthStartStr]);
+
+    // 2. Invoice payments metrics
+    const [invoiceStats] = await db.query(`
+      SELECT 
+        COALESCE(SUM(balance_amount), 0) as outstandingAmount,
+        COALESCE(SUM(CASE WHEN status = 'Overdue' THEN balance_amount ELSE 0 END), 0) as overdueAmount,
+        COALESCE(SUM(CASE WHEN DATE(due_date) = ? THEN balance_amount ELSE 0 END), 0) as dueTodayAmount,
+        COALESCE(SUM(CASE WHEN DATE(due_date) = ? THEN 1 ELSE 0 END), 0) as dueTodayCount,
+        COALESCE(SUM(CASE WHEN due_date > CURRENT_TIMESTAMP AND due_date <= DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 7 DAY) THEN balance_amount ELSE 0 END), 0) as upcomingDueAmount,
+        COALESCE(SUM(paid_amount), 0) as totalPaidCollected
+      FROM invoices
+      WHERE status != 'Cancelled'
+    `, [todayStr, todayStr]);
+
+    // 3. Customer available credit limit summation
+    const [customerCreditStats] = await db.query(`
+      SELECT 
+        COALESCE(SUM(credit_limit), 0) as totalCreditLimit,
+        COALESCE(SUM(credit_limit - (
+          SELECT COALESCE(SUM(balance_amount), 0) 
+          FROM invoices 
+          WHERE customer_id = c.customer_id AND status NOT IN ('Paid', 'Cancelled')
+        )), 0) as availableCredit
+      FROM customers c
+      WHERE status = 'ACTIVE'
+    `);
+
+    // 4. Inventory value & Expected profits
+    const [inventoryStats] = await db.query(`
+      SELECT 
+        COALESCE(SUM(total_stock * purchase_price_strip), 0) as purchaseValue,
+        COALESCE(SUM(total_stock * selling_price_strip), 0) as sellingValue,
+        COALESCE(SUM(total_stock * profit_per_strip), 0) as expectedProfit
+      FROM medicines
+      WHERE status != 'INACTIVE'
+    `);
+
+    // 5. Expired and Near Expiry stock values
+    const [expiryStats] = await db.query(`
+      SELECT 
+        COALESCE(SUM(CASE WHEN expiry_date < CURRENT_DATE THEN quantity * purchase_price ELSE 0 END), 0) as expiredStockValue,
+        COALESCE(SUM(CASE WHEN expiry_date >= CURRENT_DATE AND expiry_date <= DATE_ADD(CURRENT_DATE, INTERVAL 30 DAY) THEN quantity * purchase_price ELSE 0 END), 0) as nearExpiryStockValue
+      FROM batches
+      WHERE status = 'ACTIVE'
+    `);
+
+    // 6. Longest overdue details
+    const [longestOverdue] = await db.query(`
+      SELECT 
+        i.invoice_number, 
+        i.due_date, 
+        c.business_name,
+        DATEDIFF(CURRENT_TIMESTAMP, i.due_date) as daysOverdue
+      FROM invoices i
+      JOIN customers c ON i.customer_id = c.customer_id
+      WHERE i.status = 'Overdue' AND i.balance_amount > 0
+      ORDER BY i.due_date ASC
+      LIMIT 1
+    `);
+
+    // 7. Average Collection Period and Collection Rate
+    const [collectionStats] = await db.query(`
+      SELECT 
+        COALESCE(AVG(DATEDIFF(p.payment_date, i.invoice_date)), 0) as avgCollectionDays
+      FROM payments p
+      JOIN invoices i ON p.invoice_id = i.invoice_id
+      WHERE p.status = 'Approved'
+    `);
+
+    const outstanding = parseFloat(invoiceStats[0].outstandingAmount) || 0;
+    const paidCollected = parseFloat(invoiceStats[0].totalPaidCollected) || 0;
+    const collectionEfficiency = (paidCollected + outstanding) > 0 
+      ? (paidCollected / (paidCollected + outstanding)) * 100 
+      : 0;
+
+    // 8. Top Selling Medicines (Quantity * Wholesale price)
+    const [topSellingMeds] = await db.query(`
+      SELECT 
+        m.medicine_name,
+        COALESCE(SUM(oi.subtotal), 0) as totalRevenue,
+        COALESCE(SUM(oi.gross_profit), 0) as totalProfit
+      FROM order_items oi
+      JOIN medicines m ON oi.medicine_id = m.medicine_id
+      JOIN orders o ON oi.order_id = o.order_id
+      WHERE o.status NOT IN ('REJECTED', 'CANCELLED')
+      GROUP BY oi.medicine_id
+      ORDER BY totalRevenue DESC
+      LIMIT 5
+    `);
+
+    // 9. Top Profitable Medicines (Highest gross profit)
+    const [topProfitableMeds] = await db.query(`
+      SELECT 
+        m.medicine_name,
+        COALESCE(SUM(oi.gross_profit), 0) as totalProfit,
+        COALESCE(SUM(oi.subtotal), 0) as totalRevenue
+      FROM order_items oi
+      JOIN medicines m ON oi.medicine_id = m.medicine_id
+      JOIN orders o ON oi.order_id = o.order_id
+      WHERE o.status NOT IN ('REJECTED', 'CANCELLED')
+      GROUP BY oi.medicine_id
+      ORDER BY totalProfit DESC
+      LIMIT 5
+    `);
+
+    // 10. Top Customers (By revenue)
+    const [topCustomers] = await db.query(`
+      SELECT 
+        c.business_name,
+        COALESCE(SUM(o.total_amount), 0) as totalPurchased
+      FROM orders o
+      JOIN customers c ON o.customer_id = c.customer_id
+      WHERE o.status NOT IN ('REJECTED', 'CANCELLED')
+      GROUP BY o.customer_id
+      ORDER BY totalPurchased DESC
+      LIMIT 5
+    `);
+
+    // 11. Daily Sales & Profit Trend (Last 15 days)
+    const [dailyTrend] = await db.query(`
+      SELECT 
+        DATE_FORMAT(order_date, '%Y-%m-%d') as dateStr,
+        SUM(total_amount) as sales,
+        SUM(gross_profit) as profit
+      FROM orders
+      WHERE status NOT IN ('REJECTED', 'CANCELLED')
+        AND order_date >= DATE_SUB(CURRENT_DATE, INTERVAL 15 DAY)
+      GROUP BY DATE(order_date)
+      ORDER BY dateStr ASC
+    `);
+
+    // 12. Monthly Sales & Profit Trend (Current year)
+    const [monthlyTrend] = await db.query(`
+      SELECT 
+        DATE_FORMAT(order_date, '%b') as monthStr,
+        DATE_FORMAT(order_date, '%m') as monthNum,
+        SUM(total_amount) as sales,
+        SUM(gross_profit) as profit
+      FROM orders
+      WHERE status NOT IN ('REJECTED', 'CANCELLED')
+        AND order_date >= DATE_FORMAT(CURRENT_DATE, '%Y-01-01')
+      GROUP BY DATE_FORMAT(order_date, '%Y-%m')
+      ORDER BY monthNum ASC
+    `);
+
+    res.json({
+      cards: {
+        todaySales: parseFloat(parseFloat(salesStats[0].todaySales).toFixed(2)),
+        todayProfit: parseFloat(parseFloat(salesStats[0].todayProfit).toFixed(2)),
+        monthlySales: parseFloat(parseFloat(salesStats[0].monthlySales).toFixed(2)),
+        monthlyProfit: parseFloat(parseFloat(salesStats[0].monthlyProfit).toFixed(2)),
+        outstandingPayments: parseFloat(parseFloat(invoiceStats[0].outstandingAmount).toFixed(2)),
+        overdueAmount: parseFloat(parseFloat(invoiceStats[0].overdueAmount).toFixed(2)),
+        upcomingDueAmount: parseFloat(parseFloat(invoiceStats[0].upcomingDueAmount).toFixed(2)),
+        invoicesDueTodayCount: parseInt(invoiceStats[0].dueTodayCount || 0),
+        invoicesDueTodayAmount: parseFloat(parseFloat(invoiceStats[0].dueTodayAmount).toFixed(2)),
+        availableCredit: parseFloat(parseFloat(customerCreditStats[0].availableCredit).toFixed(2)),
+        inventoryValuePurchase: parseFloat(parseFloat(inventoryStats[0].purchaseValue).toFixed(2)),
+        inventoryValueSelling: parseFloat(parseFloat(inventoryStats[0].sellingValue).toFixed(2)),
+        expectedProfitCurrentStock: parseFloat(parseFloat(inventoryStats[0].expectedProfit).toFixed(2)),
+        topSellingMedicine: topSellingMeds.length > 0 ? topSellingMeds[0].medicine_name : 'N/A',
+        topProfitableMedicine: topProfitableMeds.length > 0 ? topProfitableMeds[0].medicine_name : 'N/A'
+      },
+      paymentAnalytics: {
+        longestOverdueInvoice: longestOverdue.length > 0 ? longestOverdue[0].invoice_number : 'N/A',
+        longestOverdueCustomer: longestOverdue.length > 0 ? longestOverdue[0].business_name : 'N/A',
+        longestOverdueDays: longestOverdue.length > 0 ? longestOverdue[0].daysOverdue : 0,
+        averageCollectionPeriodDays: parseFloat(parseFloat(collectionStats[0].avgCollectionDays).toFixed(1)),
+        collectionEfficiencyPercentage: parseFloat(collectionEfficiency.toFixed(1))
+      },
+      inventoryValuation: {
+        purchaseValue: parseFloat(parseFloat(inventoryStats[0].purchaseValue).toFixed(2)),
+        sellingValue: parseFloat(parseFloat(inventoryStats[0].sellingValue).toFixed(2)),
+        expectedProfit: parseFloat(parseFloat(inventoryStats[0].expectedProfit).toFixed(2)),
+        expiredStockValue: parseFloat(parseFloat(expiryStats[0].expiredStockValue).toFixed(2)),
+        nearExpiryStockValue: parseFloat(parseFloat(expiryStats[0].nearExpiryStockValue).toFixed(2))
+      },
+      topSellingMedicines: topSellingMeds.map(m => ({
+        name: m.medicine_name,
+        Sales: parseFloat(parseFloat(m.totalRevenue).toFixed(2)),
+        Profit: parseFloat(parseFloat(m.totalProfit).toFixed(2))
+      })),
+      topCustomers: topCustomers.map(c => ({
+        name: c.business_name,
+        Sales: parseFloat(parseFloat(c.totalPurchased).toFixed(2))
+      })),
+      dailyTrend: dailyTrend.map(d => ({
+        name: d.dateStr,
+        Sales: parseFloat(parseFloat(d.sales).toFixed(2)),
+        Profit: parseFloat(parseFloat(d.profit).toFixed(2))
+      })),
+      monthlyTrend: monthlyTrend.map(m => ({
+        name: m.monthStr,
+        Sales: parseFloat(parseFloat(m.sales).toFixed(2)),
+        Profit: parseFloat(parseFloat(m.profit).toFixed(2))
+      }))
+    });
+  } catch (error) {
+    next(error);
+  }
+};

@@ -207,9 +207,9 @@ const processPaymentInternal = async (connection, invoiceId, amount, paymentMeth
   // Update invoice
   await connection.query(
     `UPDATE invoices 
-     SET paid_amount = ?, balance_amount = ?, status = ? 
+     SET paid_amount = ?, balance_amount = ?, status = ?, outstanding_amount = ? 
      WHERE invoice_id = ?`,
-    [newPaidAmount, newBalanceAmount, newStatus, invoiceId]
+    [newPaidAmount, newBalanceAmount, newStatus, newBalanceAmount, invoiceId]
   );
 
   // Record payment history
@@ -376,7 +376,7 @@ export const updateInvoiceStatus = async (req, res, next) => {
         [invoice.customer_id, `Cancellation offset for Invoice ${invoice.invoice_number}`, invoice.balance_amount, runningBalance]
       );
 
-      await db.query('UPDATE invoices SET balance_amount = 0.00 WHERE invoice_id = ?', [id]);
+      await db.query('UPDATE invoices SET balance_amount = 0.00, outstanding_amount = 0.00 WHERE invoice_id = ?', [id]);
     }
 
     await activityLogService.log(
@@ -629,8 +629,8 @@ export const verifyPayment = async (req, res, next) => {
 
       // Update invoice
       await connection.query(
-        'UPDATE invoices SET paid_amount = ?, balance_amount = ?, status = ? WHERE invoice_id = ?',
-        [newPaidAmount, newBalanceAmount, newStatus, payment.invoice_id]
+        'UPDATE invoices SET paid_amount = ?, balance_amount = ?, status = ?, outstanding_amount = ? WHERE invoice_id = ?',
+        [newPaidAmount, newBalanceAmount, newStatus, newBalanceAmount, payment.invoice_id]
       );
 
       // Update payment record status and audit
@@ -752,14 +752,22 @@ export const createInvoice = async (req, res, next) => {
     const paid = paidAmount ? parseFloat(paidAmount) : 0.00;
     const total = parseFloat(totalAmount);
     const balance = total - paid;
-    const dateDue = dueDate ? new Date(dueDate) : new Date(Date.now() + 15 * 24 * 60 * 60 * 1000);
+    
+    // Fetch customer's credit period
+    const [custInfo] = await connection.query(
+      'SELECT credit_period FROM customers WHERE customer_id = ?',
+      [customerId]
+    );
+    const creditPeriod = custInfo.length > 0 ? (custInfo[0].credit_period || 30) : 30;
+    
+    const dateDue = dueDate ? new Date(dueDate) : new Date(Date.now() + creditPeriod * 24 * 60 * 60 * 1000);
     const orderRef = orderId ? parseInt(orderId) : 0;
     const invStatus = status || 'Pending';
 
     await connection.query(
-      `INSERT INTO invoices (invoice_number, order_id, customer_id, due_date, total_amount, paid_amount, balance_amount, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [invoiceNumber, orderRef, customerId, dateDue, total, paid, balance, invStatus]
+      `INSERT INTO invoices (invoice_number, order_id, customer_id, due_date, total_amount, paid_amount, balance_amount, status, credit_period, outstanding_amount)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [invoiceNumber, orderRef, customerId, dateDue, total, paid, balance, invStatus, creditPeriod, balance]
     );
 
     // Get latest ledger balance
@@ -810,9 +818,9 @@ export const editInvoice = async (req, res, next) => {
 
     await connection.query(
       `UPDATE invoices 
-       SET total_amount = ?, paid_amount = ?, balance_amount = ?, due_date = ?, status = ?
+       SET total_amount = ?, paid_amount = ?, balance_amount = ?, due_date = ?, status = ?, outstanding_amount = ?
        WHERE invoice_id = ?`,
-      [total, paid, balance, dateDue, invStatus, id]
+      [total, paid, balance, dateDue, invStatus, balance, id]
     );
 
     await connection.commit();
