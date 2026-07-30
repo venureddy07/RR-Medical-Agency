@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { FileText, TrendingUp, BarChart2, Star, Calendar, Eye, Download, Search, X, RefreshCw, Layers } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext.jsx';
+import useAuth from '../../hooks/useAuth.js';
 import { 
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer 
 } from 'recharts';
@@ -14,6 +15,7 @@ import { downloadInvoicePDF } from '../../utils/invoicePDF.js';
 
 export const ReportsPage = () => {
   const { theme } = useTheme();
+  const { user } = useAuth();
   const [activeReport, setActiveReport] = useState('sales'); // 'sales', 'medicines', 'customers', 'discounts'
   const [salesSummary, setSalesSummary] = useState(null);
   const [discountSummary, setDiscountSummary] = useState(null);
@@ -207,11 +209,11 @@ export const ReportsPage = () => {
       {/* Tabs */}
       <div className="flex border-b border-slate-200">
         {[
-          { id: 'sales', name: 'Invoice Sales Sheet', icon: TrendingUp },
-          { id: 'medicines', name: 'Top Selling Products', icon: Star },
-          { id: 'customers', name: 'Top Purchasing Clients', icon: BarChart2 },
-          { id: 'discounts', name: 'B2B Discount Report', icon: FileText }
-        ].map(tab => {
+          { id: 'sales', name: 'Invoice Sales Sheet', icon: TrendingUp, roles: ['SUPER_ADMIN', 'ADMIN', 'ORDER_MANAGER', 'INVENTORY_MANAGER', 'DELIVERY_MANAGER', 'ACCOUNTS_MANAGER'] },
+          { id: 'medicines', name: 'Top Selling Products', icon: Star, roles: ['SUPER_ADMIN', 'ADMIN', 'INVENTORY_MANAGER'] },
+          { id: 'customers', name: 'Top Purchasing Clients', icon: BarChart2, roles: ['SUPER_ADMIN', 'ADMIN'] },
+          { id: 'discounts', name: 'B2B Discount Report', icon: FileText, roles: ['SUPER_ADMIN', 'ADMIN', 'ORDER_MANAGER', 'INVENTORY_MANAGER', 'DELIVERY_MANAGER', 'ACCOUNTS_MANAGER'] }
+        ].filter(tab => tab.roles.includes(user?.role)).map(tab => {
           const Icon = tab.icon;
           return (
             <button

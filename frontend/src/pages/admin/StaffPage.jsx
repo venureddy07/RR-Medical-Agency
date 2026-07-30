@@ -88,8 +88,10 @@ export const StaffPage = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
 
-  // Search state
+  // Search & Filter state
   const [searchQuery, setSearchQuery] = useState('');
+  const [deptFilter, setDeptFilter] = useState('');
+  const [roleFilter, setRoleFilter] = useState('');
 
   // Deactivate dialog state
   const [deactivateOpen, setDeactivateOpen] = useState(false);
@@ -119,17 +121,32 @@ export const StaffPage = () => {
 
   const filteredStaff = React.useMemo(() => {
     if (!staff) return [];
-    if (!searchQuery) return staff;
-    const query = searchQuery.toLowerCase();
+    
     return staff.filter(row => {
-      const name = row.staff_name || '';
-      const email = row.email || '';
-      const staffIdStr = row.business_id || '';
-      return name.toLowerCase().includes(query) || 
-             email.toLowerCase().includes(query) || 
-             staffIdStr.toLowerCase().includes(query);
+      // 1. Search Query (Staff ID, Name, Department)
+      if (searchQuery) {
+        const query = searchQuery.toLowerCase();
+        const name = (row.staff_name || '').toLowerCase();
+        const staffIdStr = (row.business_id || '').toLowerCase();
+        const department = (row.department || '').toLowerCase();
+        if (!name.includes(query) && !staffIdStr.includes(query) && !department.includes(query)) {
+          return false;
+        }
+      }
+      
+      // 2. Department Filter
+      if (deptFilter && row.department !== deptFilter) {
+        return false;
+      }
+      
+      // 3. Role Filter
+      if (roleFilter && row.staff_role !== roleFilter && row.secondary_role !== roleFilter) {
+        return false;
+      }
+      
+      return true;
     });
-  }, [staff, searchQuery]);
+  }, [staff, searchQuery, deptFilter, roleFilter]);
 
   const handleAddStaff = async (e) => {
     e.preventDefault();
@@ -408,8 +425,10 @@ export const StaffPage = () => {
     return reqLevel > targetLevel;
   };
 
+  const isReadOnlyStaff = ['ORDER_MANAGER', 'INVENTORY_MANAGER', 'DELIVERY_MANAGER', 'ACCOUNTS_MANAGER'].includes(user?.role);
+
   // Determine editing privileges based on hierarchy rules
-  const canEdit = selectedStaff ? canManageRow(selectedStaff) : false;
+  const canEdit = selectedStaff && !isReadOnlyStaff ? canManageRow(selectedStaff) : false;
 
   const columns = [
     { 
@@ -459,7 +478,7 @@ export const StaffPage = () => {
           </button>
           
           {/* Status switches */}
-          {canManageRow(row) && row.staff_role !== 'SUPER_ADMIN' && (
+          {!isReadOnlyStaff && canManageRow(row) && row.staff_role !== 'SUPER_ADMIN' && (
             row.status === 'ACTIVE' ? (
               <button
                 onClick={() => handleDeactivateTrigger(row.staff_id)}
@@ -481,7 +500,7 @@ export const StaffPage = () => {
           )}
               
           {/* Permanent delete */}
-          {canManageRow(row) && (user?.role === 'SUPER_ADMIN' || user?.role === 'ADMIN') && (
+          {!isReadOnlyStaff && canManageRow(row) && user?.role === 'SUPER_ADMIN' && (
             <button
               onClick={() => handlePermanentDeleteTrigger(row.staff_id)}
               disabled={row.user_id === user?.user_id || row.staff_role === 'SUPER_ADMIN'}
@@ -511,22 +530,51 @@ export const StaffPage = () => {
         </div>
       </div>
 
-      {/* Search and Register Row */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 bg-white p-4 border border-slate-200 rounded-xl shadow-sm">
-        <input
-          type="text"
-          placeholder="Search by Staff ID, Name, or Email..."
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          className="w-full max-w-md border border-slate-300 rounded-lg px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-brand-accent bg-slate-50 font-semibold"
-        />
+      {/* Search and Filters Row */}
+      <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4 bg-white p-4 border border-slate-200 rounded-xl shadow-sm">
+        <div className="flex-1 flex flex-col sm:flex-row sm:items-center gap-3">
+          <input
+            type="text"
+            placeholder="Search by Staff ID, Name, or Department..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="w-full sm:max-w-xs border border-slate-300 rounded-lg px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-brand-accent bg-slate-50 font-semibold"
+          />
+
+          <select
+            value={deptFilter}
+            onChange={(e) => setDeptFilter(e.target.value)}
+            className="border border-slate-300 rounded-lg px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-brand-accent bg-slate-50 font-semibold text-slate-650"
+          >
+            <option value="">All Departments</option>
+            {[...new Set(staff.map(s => s.department).filter(Boolean))].map(dept => (
+              <option key={dept} value={dept}>{dept}</option>
+            ))}
+          </select>
+
+          <select
+            value={roleFilter}
+            onChange={(e) => setRoleFilter(e.target.value)}
+            className="border border-slate-300 rounded-lg px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-brand-accent bg-slate-50 font-semibold text-slate-650"
+          >
+            <option value="">All Roles</option>
+            <option value="SUPER_ADMIN">SUPER ADMIN</option>
+            <option value="ADMIN">ADMIN</option>
+            <option value="ACCOUNTS_MANAGER">ACCOUNTS MANAGER</option>
+            <option value="INVENTORY_MANAGER">INVENTORY MANAGER</option>
+            <option value="ORDER_MANAGER">ORDER MANAGER</option>
+            <option value="DELIVERY_MANAGER">DELIVERY MANAGER</option>
+          </select>
+        </div>
         
-        <button
-          onClick={() => setAddOpen(true)}
-          className="rounded-xl bg-brand-accent px-4 py-2.5 text-xs font-semibold text-white shadow hover:bg-brand-accent/90 flex items-center justify-center gap-1.5 transition-all shrink-0 animate-pulse-slow"
-        >
-          <UserPlus className="h-4 w-4" /> Register Staff
-        </button>
+        {!isReadOnlyStaff && (
+          <button
+            onClick={() => setAddOpen(true)}
+            className="rounded-xl bg-brand-accent px-4 py-2.5 text-xs font-semibold text-white shadow hover:bg-brand-accent/90 flex items-center justify-center gap-1.5 transition-all shrink-0 animate-pulse-slow"
+          >
+            <UserPlus className="h-4 w-4" /> Register Staff
+          </button>
+        )}
       </div>
 
       <DataTable
@@ -1131,7 +1179,7 @@ export const StaffPage = () => {
                     )}
 
                     {/* Reset Password */}
-                    {canEdit && (
+                    {canEdit && user?.role === 'SUPER_ADMIN' && (
                       <button
                         onClick={() => setResetOpen(true)}
                         className="rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-1.5 px-3 text-xs border border-slate-200 flex items-center gap-1 transition-colors"

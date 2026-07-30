@@ -19,7 +19,7 @@ const router = express.Router();
 
 router.use(protect);
 
-router.get('/', authorize('SUPER_ADMIN', 'ADMIN', 'ORDER_MANAGER', 'INVENTORY_MANAGER', 'DELIVERY_MANAGER'), getAllStaff);
+router.get('/', authorize('SUPER_ADMIN', 'ADMIN', 'ORDER_MANAGER', 'INVENTORY_MANAGER', 'DELIVERY_MANAGER', 'ACCOUNTS_MANAGER'), getAllStaff);
 router.post(
   '/', 
   authorize('SUPER_ADMIN', 'ADMIN'),
@@ -27,14 +27,14 @@ router.post(
   addStaff
 );
 router.put('/:id', authorize('SUPER_ADMIN', 'ADMIN'), handleProfileUpload, updateStaff);
-router.post('/:id/reset-password', authorize('SUPER_ADMIN', 'ADMIN'), resetStaffPassword);
+router.post('/:id/reset-password', authorize('SUPER_ADMIN'), resetStaffPassword);
 router.put('/:id/deactivate', authorize('SUPER_ADMIN', 'ADMIN'), deactivateStaff);
 router.put(
     "/:id/activate",
     authorize("SUPER_ADMIN","ADMIN"),
     activateStaff
 );
-router.delete('/:id', authorize('SUPER_ADMIN', 'ADMIN'), deleteStaff);
+router.delete('/:id', authorize('SUPER_ADMIN'), deleteStaff);
 
 // Delegated Admin Authority (SUPER_ADMIN only)
 router.put('/:id/admin-authority', authorize('SUPER_ADMIN'), toggleAdminAuthority);

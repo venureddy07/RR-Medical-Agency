@@ -11,11 +11,10 @@ import authorize from '../middleware/roleMiddleware.js';
 const router = express.Router();
 
 router.use(protect);
-router.use(authorize('SUPER_ADMIN', 'ADMIN', 'ORDER_MANAGER'));
 
-router.get('/sales', getSalesReport);
-router.get('/top-medicines', getTopSellingMedicines);
-router.get('/customer-purchases', getCustomerPurchaseReport);
-router.get('/discounts', getDiscountReport);
+router.get('/sales', authorize('SUPER_ADMIN', 'ADMIN', 'ORDER_MANAGER', 'INVENTORY_MANAGER', 'DELIVERY_MANAGER', 'ACCOUNTS_MANAGER'), getSalesReport);
+router.get('/top-medicines', authorize('SUPER_ADMIN', 'ADMIN', 'INVENTORY_MANAGER'), getTopSellingMedicines);
+router.get('/customer-purchases', authorize('SUPER_ADMIN', 'ADMIN'), getCustomerPurchaseReport);
+router.get('/discounts', authorize('SUPER_ADMIN', 'ADMIN', 'ORDER_MANAGER', 'INVENTORY_MANAGER', 'DELIVERY_MANAGER', 'ACCOUNTS_MANAGER'), getDiscountReport);
 
 export default router;

@@ -96,8 +96,12 @@ export const Sidebar = ({ type, isOpen, onClose }) => {
   adminMenu.push({ name: 'Notifications', path: '/admin/notifications', icon: Bell, badge: true });
   adminMenu.push({ name: 'Contact Messages', path: '/admin/contact-messages', icon: Mail });
 
-  if (isFullAdmin) {
+  const canSeeStaff = isFullAdmin || hasRoleAccess(['ORDER_MANAGER', 'INVENTORY_MANAGER', 'DELIVERY_MANAGER', 'ACCOUNTS_MANAGER']);
+  if (canSeeStaff) {
     adminMenu.push({ name: 'Staff', path: '/admin/staff', icon: Users2 });
+  }
+
+  if (isFullAdmin) {
     adminMenu.push({ name: 'Activity Logs', path: '/admin/activity-logs', icon: ShieldCheck });
   }
 

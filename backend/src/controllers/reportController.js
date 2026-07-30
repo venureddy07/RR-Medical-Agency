@@ -13,6 +13,12 @@ export const getSalesReport = async (req, res, next) => {
     `;
     const params = [];
 
+    const isFullAdmin = req.user.role === 'SUPER_ADMIN' || req.user.role === 'ADMIN' || req.user.admin_authority === 1;
+    if (req.user.role === 'DELIVERY_MANAGER' && !isFullAdmin) {
+      query += ' AND o.order_id IN (SELECT order_id FROM deliveries WHERE assigned_staff_id = ?)';
+      params.push(req.user.staff_id);
+    }
+
     // Filter by status if provided; otherwise, show all status values (completed usually means DELIVERED, but can be filtered)
     if (status) {
       query += ' AND o.status = ?';

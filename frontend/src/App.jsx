@@ -185,7 +185,7 @@ function App() {
                   {/* Admin Logs, Staff Security & Settings */}
                   <Route path="notifications" element={<NotificationsPage />} />
                   <Route path="staff" element={
-                    <RoleRoute allowedRoles={['SUPER_ADMIN', 'ADMIN']}>
+                    <RoleRoute allowedRoles={['SUPER_ADMIN', 'ADMIN', 'ORDER_MANAGER', 'INVENTORY_MANAGER', 'DELIVERY_MANAGER', 'ACCOUNTS_MANAGER']}>
                       <StaffPage />
                     </RoleRoute>
                   } />
