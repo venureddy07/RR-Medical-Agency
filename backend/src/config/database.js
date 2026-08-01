@@ -630,38 +630,55 @@ try {
       console.log("Support tickets dummy seed completed.");
     }
 
-    // Create offers_config table if not exists
+    // Drop existing tables to rebuild from scratch
+    await connection.query("DROP TABLE IF EXISTS order_offers");
+    await connection.query("DROP TABLE IF EXISTS offers_config");
+
+    // Create offers_config table
     await connection.query(`
-      CREATE TABLE IF NOT EXISTS offers_config (
+      CREATE TABLE offers_config (
         offer_config_id INT AUTO_INCREMENT PRIMARY KEY,
         title VARCHAR(255) NOT NULL,
-        rule_type ENUM('BUY_X_GET_Y_FREE', 'SPEND_X_GET_Y_FREE') NOT NULL,
+        offer_type VARCHAR(50) NOT NULL DEFAULT 'AUTOMATIC',
+        rule_type VARCHAR(50) NOT NULL,
         buy_medicine_id INT DEFAULT NULL,
         buy_qty INT DEFAULT NULL,
         spend_amount DECIMAL(15,2) DEFAULT NULL,
-        free_medicine_id INT NOT NULL,
-        free_qty INT NOT NULL,
-        is_active TINYINT DEFAULT 1,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        free_medicine_id INT DEFAULT NULL,
+        free_qty INT DEFAULT NULL,
+        priority INT DEFAULT 1,
+        start_date DATE DEFAULT NULL,
+        end_date DATE DEFAULT NULL,
+        status VARCHAR(20) DEFAULT 'ACTIVE',
+        created_by INT DEFAULT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        description TEXT DEFAULT NULL,
+        customer_type VARCHAR(100) DEFAULT NULL,
+        customer_id INT DEFAULT NULL,
+        FOREIGN KEY (free_medicine_id) REFERENCES medicines(medicine_id) ON DELETE CASCADE,
+        FOREIGN KEY (buy_medicine_id) REFERENCES medicines(medicine_id) ON DELETE SET NULL,
+        FOREIGN KEY (customer_id) REFERENCES customers(customer_id) ON DELETE SET NULL
       )
     `);
 
-    // Create order_offers table if not exists
+    // Create order_offers table
     await connection.query(`
-      CREATE TABLE IF NOT EXISTS order_offers (
+      CREATE TABLE order_offers (
         order_offer_id INT AUTO_INCREMENT PRIMARY KEY,
         order_id INT NOT NULL,
         offer_config_id INT DEFAULT NULL,
-        offer_type ENUM('AUTOMATIC', 'MANUAL') NOT NULL,
         medicine_id INT NOT NULL,
         quantity INT NOT NULL,
         estimated_cost DECIMAL(15,2) NOT NULL,
         reason VARCHAR(255) NOT NULL,
         notes TEXT DEFAULT NULL,
-        applied_by_name VARCHAR(150) NOT NULL,
+        applied_by INT DEFAULT NULL,
         batch_id INT DEFAULT NULL,
         batch_number VARCHAR(100) DEFAULT NULL,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (order_id) REFERENCES orders(order_id) ON DELETE CASCADE,
+        FOREIGN KEY (medicine_id) REFERENCES medicines(medicine_id) ON DELETE CASCADE,
+        FOREIGN KEY (offer_config_id) REFERENCES offers_config(offer_config_id) ON DELETE SET NULL
       )
     `);
 

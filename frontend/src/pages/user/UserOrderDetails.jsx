@@ -56,7 +56,12 @@ export const UserOrderDetails = ({ orderId }) => {
   }
 
   const { order, items, allocations, timeline } = data;
-  const complimentaryItems = items ? items.filter(item => item.is_complimentary === 1) : [];
+  const complimentaryItems = React.useMemo(() => {
+    if (!data) return [];
+    const fromItems = data.items ? data.items.filter(item => item.is_complimentary === 1) : [];
+    if (fromItems.length > 0) return fromItems;
+    return data.offers || [];
+  }, [data]);
 
   // Stepper helper
   const steps = [
@@ -193,19 +198,37 @@ export const UserOrderDetails = ({ orderId }) => {
         </div>
 
         {complimentaryItems.length > 0 && (
-          <div className="bg-emerald-50 border-2 border-emerald-250 rounded-2xl p-5 mt-4">
-            <h4 className="text-xs font-bold text-emerald-900 flex items-center gap-1.5 mb-2">
+          <div className="bg-emerald-50 border border-emerald-250 rounded-2xl p-5 mt-4">
+            <h4 className="text-xs font-bold text-emerald-900 flex items-center gap-1.5 mb-3">
               🎁 Complimentary Products Added
             </h4>
-            <div className="space-y-1 text-xs text-slate-700 font-semibold">
-              {complimentaryItems.map((item) => (
-                <div key={item.order_item_id}>
-                  • {item.quantity} Packs {item.medicine_name} FREE ({item.offer_reason || 'Loyal Customer'})
-                </div>
-              ))}
+            <div className="border border-emerald-200 rounded-xl overflow-hidden bg-white">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-emerald-100/50 border-b border-emerald-200 text-emerald-800 font-semibold uppercase">
+                    <th className="px-4 py-2">Medicine</th>
+                    <th className="px-4 py-2">Quantity</th>
+                    <th className="px-4 py-2 text-right">Price</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-emerald-100 text-slate-700 font-medium">
+                  {complimentaryItems.map((item, idx) => (
+                    <tr key={item.order_offer_id || item.order_item_id || idx}>
+                      <td className="px-4 py-2.5">
+                        <span className="font-bold text-slate-800">{item.medicine_name}</span>
+                        <span className="block text-[10px] text-slate-400 mt-0.5">
+                          Reason: {item.offer_reason || item.reason || 'Loyal Customer'}
+                        </span>
+                      </td>
+                      <td className="px-4 py-2.5">{item.quantity} Packs</td>
+                      <td className="px-4 py-2.5 text-right text-emerald-700 font-bold">FREE / Rs.0.00</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
-            <p className="text-[10px] text-emerald-600 mt-3.5 font-bold italic">
-              Thank you for choosing RR Medical Agency.
+            <p className="text-[10px] text-emerald-700 mt-3 font-bold italic">
+              "Thank you for your continued business with RR Medical Agency."
             </p>
           </div>
         )}

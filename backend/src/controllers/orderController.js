@@ -255,9 +255,10 @@ export const getOrderById = async (req, res, next) => {
 
     // Fetch applied offers if they exist
     const [offers] = await db.query(
-      `SELECT oo.*, m.medicine_name 
+      `SELECT oo.*, m.medicine_name, s.staff_name as applied_by_name
        FROM order_offers oo
        JOIN medicines m ON oo.medicine_id = m.medicine_id
+       LEFT JOIN staff s ON oo.applied_by = s.staff_id
        WHERE oo.order_id = ?`,
       [id]
     );

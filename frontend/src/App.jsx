@@ -40,6 +40,7 @@ import ActivityLogsPage from './pages/admin/ActivityLogsPage.jsx';
 import ContactMessagesPage from './pages/admin/ContactMessagesPage.jsx';
 import AdminPaymentsPage from './pages/admin/AdminPaymentsPage.jsx';
 import AdminHome from './pages/admin/AdminHome.jsx';
+import OffersPage from './pages/admin/OffersPage.jsx';
 
 // User Portal Pages
 import UserHome from './pages/user/UserHome.jsx';
@@ -53,6 +54,7 @@ import UserNotificationsPage from './pages/user/UserNotificationsPage.jsx';
 import BusinessProfilePage from './pages/user/BusinessProfilePage.jsx';
 import UserPaymentsPage from './pages/user/UserPaymentsPage.jsx';
 import UserSupportPage from './pages/user/UserSupportPage.jsx';
+import UserOffersPage from './pages/user/UserOffersPage.jsx';
 import AdminSupportPage from './pages/admin/AdminSupportPage.jsx';
 
 function App() {
@@ -84,6 +86,7 @@ function App() {
                   <Route path="medicines" element={<MedicineCatalogue />} />
                   <Route path="cart" element={<CartPage />} />
                   <Route path="orders" element={<MyOrdersPage />} />
+                  <Route path="offers" element={<UserOffersPage />} />
                   <Route path="orders/track" element={<OrderTrackingPage />} />
                   <Route path="history" element={<OrderHistoryPage />} />
                   <Route path="reorder" element={<ReorderPage />} />
@@ -164,6 +167,12 @@ function App() {
                   <Route path="customers/pending" element={
                     <RoleRoute allowedRoles={['SUPER_ADMIN', 'ADMIN']}>
                       <PendingAccountsPage />
+                    </RoleRoute>
+                  } />
+
+                  <Route path="offers" element={
+                    <RoleRoute allowedRoles={['SUPER_ADMIN', 'ADMIN', 'ORDER_MANAGER']}>
+                      <OffersPage />
                     </RoleRoute>
                   } />
                   

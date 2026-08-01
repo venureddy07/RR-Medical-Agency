@@ -1,6 +1,11 @@
 import api from './api.js';
 
 export const offerService = {
+  async getAppliedOffers() {
+    const response = await api.get('/offers');
+    return response.data;
+  },
+
   async getConfig() {
     const response = await api.get('/offers/config');
     return response.data;
@@ -16,8 +21,8 @@ export const offerService = {
     return response.data;
   },
 
-  async deleteConfig(id) {
-    const response = await api.delete(`/offers/config/${id}`);
+  async updateConfigStatus(id, status) {
+    const response = await api.patch(`/offers/config/${id}/status`, { status });
     return response.data;
   },
 
@@ -31,8 +36,13 @@ export const offerService = {
     return response.data;
   },
 
-  async removeAppliedOffer(id) {
-    const response = await api.delete(`/offers/apply/${id}`);
+  async getActiveOffers() {
+    const response = await api.get('/offers/active');
+    return response.data;
+  },
+
+  async removeAppliedOffer(offerId) {
+    const response = await api.delete(`/offers/remove/${offerId}`);
     return response.data;
   },
 

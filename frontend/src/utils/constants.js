@@ -21,7 +21,8 @@ export const MEDICINE_CATEGORIES = [
 export const BUSINESS_TYPES = [
   'Medical Shop',
   'Pharmacy',
-  'Hospital'
+  'Hospital',
+  'Agency'
 ];
 
 export const ORDER_STATUSES = [

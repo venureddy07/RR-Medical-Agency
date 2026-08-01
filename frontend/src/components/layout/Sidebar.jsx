@@ -26,7 +26,8 @@ import {
   X,
   MessageSquare,
   TrendingUp,
-  Landmark
+  Landmark,
+  Gift
 } from 'lucide-react';
 import supportService from '../../services/supportService.js';
 import useAuth from '../../hooks/useAuth.js';
@@ -83,6 +84,10 @@ export const Sidebar = ({ type, isOpen, onClose }) => {
     adminMenu.push({ name: 'Customers', path: '/admin/customers', icon: Users });
   }
 
+  if (isFullAdmin || hasRoleAccess(['ORDER_MANAGER'])) {
+    adminMenu.push({ name: 'Offers', path: '/admin/offers', icon: Gift });
+  }
+
   if (isFullAdmin || hasRoleAccess(['DELIVERY_MANAGER'])) {
     adminMenu.push({ name: 'Deliveries', path: '/admin/deliveries', icon: Truck });
   }
@@ -112,6 +117,7 @@ export const Sidebar = ({ type, isOpen, onClose }) => {
     { name: 'Medicines', path: '/user/medicines', icon: MedicineIcon },
     { name: 'Cart', path: '/user/cart', icon: ShoppingCart },
     { name: 'My Orders', path: '/user/orders', icon: ClipboardList },
+    { name: 'Offers', path: '/user/offers', icon: Gift },
     { name: 'Payments', path: '/user/payments', icon: CreditCard },
     { name: 'Order History', path: '/user/history', icon: History },
     { name: 'Reorder', path: '/user/reorder', icon: RotateCcw },

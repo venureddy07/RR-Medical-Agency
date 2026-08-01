@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Check, X, ShieldAlert, Truck, Package, Play, CheckCircle, Gift, Award } from 'lucide-react';
+import { ArrowLeft, Check, X, ShieldAlert, Truck, Package, Play, CheckCircle, Gift, Award, Download } from 'lucide-react';
 import orderService from '../../services/orderService.js';
 import deliveryService from '../../services/deliveryService.js';
 import staffService from '../../services/staffService.js';
@@ -8,12 +8,14 @@ import offerService from '../../services/offerService.js';
 import medicineService from '../../services/medicineService.js';
 import { formatCurrency } from '../../utils/formatCurrency.js';
 import { formatDate } from '../../utils/formatDate.js';
+import { downloadInvoicePDF } from '../../utils/invoicePDF.js';
 import StatusBadge from '../../components/ui/StatusBadge.jsx';
 import Button from '../../components/ui/Button.jsx';
 import ConfirmDialog from '../../components/ui/ConfirmDialog.jsx';
 import Modal from '../../components/ui/Modal.jsx';
 import useToast from '../../hooks/useToast.js';
 import useAuth from '../../hooks/useAuth.js';
+import OffersModal from '../../components/offers/OffersModal.jsx';
 
 export const OrderDetailsPage = ({ orderId, onClose }) => {
   const { id: routeId } = useParams();
@@ -46,7 +48,7 @@ export const OrderDetailsPage = ({ orderId, onClose }) => {
   const [customerKPIs, setCustomerKPIs] = useState(null);
   const [detectedOffer, setDetectedOffer] = useState(null);
   const [ignoreDetected, setIgnoreDetected] = useState(false);
-  const [offersModalOpen, setOffersModalOpen] = useState(false);
+  const [showOffersModal, setShowOffersModal] = useState(false);
   
   // Offers Form State Variables
   const [selectedOfferProduct, setSelectedOfferProduct] = useState('');
@@ -114,6 +116,7 @@ export const OrderDetailsPage = ({ orderId, onClose }) => {
   // Discount states
   const [discountPct, setDiscountPct] = useState(0);
   const [discountPctInput, setDiscountPctInput] = useState('0');
+  const [isCustomOfferEligible, setIsCustomOfferEligible] = useState(false);
 
   const canApprove = ['SUPER_ADMIN', 'ADMIN', 'ORDER_MANAGER'].includes(user?.role);
 
@@ -144,12 +147,32 @@ export const OrderDetailsPage = ({ orderId, onClose }) => {
 
         // Load configs
         const configs = await offerService.getConfig();
-        setConfigsList(configs.filter(c => c.is_active === 1));
+        setConfigsList(configs.filter(c => c.status === 'ACTIVE'));
 
         // Auto-detection rules processing
         let matched = null;
-        for (const config of configs.filter(c => c.is_active === 1)) {
-          // Check if already applied
+        let hasCustomMatch = false;
+        
+        for (const config of configs.filter(c => c.status === 'ACTIVE')) {
+          if (config.rule_type === 'CUSTOM') {
+            const custType = res.order.customer_type || 'REGULAR';
+            if (config.customer_type === 'All Customers') {
+              hasCustomMatch = true;
+            } else if (config.customer_type === 'Specific Customer' && config.customer_id === res.order.customer_id) {
+              hasCustomMatch = true;
+            } else if (config.customer_type === 'Premium Customers' && custType === 'PREMIUM') {
+              hasCustomMatch = true;
+            } else if (config.customer_type === 'Gold Customers' && custType === 'GOLD') {
+              hasCustomMatch = true;
+            } else if (config.customer_type === 'Silver Customers' && custType === 'SILVER') {
+              hasCustomMatch = true;
+            } else if (config.customer_type === 'VIP Customers' && custType === 'VIP') {
+              hasCustomMatch = true;
+            }
+            continue;
+          }
+
+          // Check if already applied for automatic rules
           const alreadyApplied = (res.offers || []).some(o => o.offer_config_id === config.offer_config_id);
           if (alreadyApplied) continue;
 
@@ -167,6 +190,7 @@ export const OrderDetailsPage = ({ orderId, onClose }) => {
           }
         }
         setDetectedOffer(matched);
+        setIsCustomOfferEligible(hasCustomMatch);
       }
     } catch (e) {
       console.error("Failed to load details for order", id, e);
@@ -338,7 +362,7 @@ export const OrderDetailsPage = ({ orderId, onClose }) => {
       });
 
       showToast('Special offer applied successfully.', 'success');
-      setOffersModalOpen(false);
+      setShowOffersModal(false);
       // Reset form
       setSelectedOfferProduct('');
       setOfferQty(1);
@@ -381,6 +405,7 @@ export const OrderDetailsPage = ({ orderId, onClose }) => {
       });
       showToast('Automatic promotion applied successfully.', 'success');
       setDetectedOffer(null);
+      setShowOffersModal(false);
       await fetchOrderDetails();
     } catch (err) {
       showToast(err.response?.data?.message || 'Failed to apply promotion.', 'error');
@@ -416,6 +441,23 @@ export const OrderDetailsPage = ({ orderId, onClose }) => {
   if (orderId) {
     return (
       <div className="space-y-4 text-xs text-slate-700 animate-slideup">
+        {order.status === 'NEW' && isCustomOfferEligible && (
+          <div className="bg-amber-50 border border-amber-250 rounded-xl p-3.5 flex items-center justify-between text-xs text-amber-900 font-bold animate-fadein">
+            <div className="flex items-center gap-2.5">
+              <span className="text-lg">⭐</span>
+              <div>
+                <span className="block font-extrabold text-amber-950">Custom Offer Eligible!</span>
+                <span className="block text-[11px] text-amber-700 font-medium mt-0.5">This customer is eligible for a Custom Offer. You can apply complimentary items manually from the Offers popup.</span>
+              </div>
+            </div>
+            <button
+              onClick={() => setShowOffersModal(true)}
+              className="px-3 py-1.5 bg-amber-600 hover:bg-amber-750 text-white rounded-lg text-[10px] font-bold shadow-sm transition-colors"
+            >
+              Configure Custom Gift
+            </button>
+          </div>
+        )}
         {/* Upper Row: Summary details */}
         <div className="grid grid-cols-2 gap-4 bg-slate-50 border border-slate-100 rounded-xl p-3">
           <div>
@@ -565,7 +607,7 @@ export const OrderDetailsPage = ({ orderId, onClose }) => {
                   </Button>
                   <Button
                     variant="outline"
-                    onClick={() => setOffersModalOpen(true)}
+                    onClick={() => setShowOffersModal(true)}
                     className="text-xs py-1.5 px-4 font-bold flex items-center gap-1 border-brand-accent text-brand-accent hover:bg-brand-accent/5"
                   >
                     <Gift className="h-4 w-4" /> Offers
@@ -642,6 +684,12 @@ export const OrderDetailsPage = ({ orderId, onClose }) => {
         
         {/* Dynamic Status Action Buttons */}
         <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
+          <button
+            onClick={() => downloadInvoicePDF(order, items, allocations, data.offers || [])}
+            className="bg-slate-600 hover:bg-slate-700 text-white font-semibold py-2.5 px-4 rounded-xl text-xs flex items-center gap-1.5 shadow transition-all"
+          >
+            <Download className="h-4 w-4" /> Invoice PDF
+          </button>
           {order.status === 'NEW' && canApprove && (
             <>
               <button
@@ -837,14 +885,18 @@ export const OrderDetailsPage = ({ orderId, onClose }) => {
                 <div className="divide-y divide-emerald-200 text-xs font-semibold text-slate-700">
                   {offersList.map((off) => (
                     <div key={off.order_offer_id} className="flex justify-between items-center py-3">
-                      <div className="space-y-0.5">
-                        <div className="font-bold text-slate-800">Medicine: {off.medicine_name}</div>
-                        <div className="text-slate-500">Quantity: {off.quantity} Packs</div>
-                        <div className="text-slate-500">Reason: {off.reason}</div>
+                      <div className="space-y-1">
+                        <div className="font-bold text-slate-800 text-[13px]">{off.medicine_name}</div>
+                        <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-slate-500 text-[11px]">
+                          <div>Quantity: <strong className="text-slate-700">{off.quantity} Packs</strong></div>
+                          <div>Estimated Cost: <strong className="text-slate-700">{formatCurrency(off.estimated_cost)}</strong></div>
+                          <div className="col-span-2">Reason: <strong className="text-slate-700">{off.reason}</strong></div>
+                          <div className="col-span-2">Applied By: <strong className="text-slate-700">{off.applied_by_name || 'System'}</strong></div>
+                        </div>
                       </div>
                       <button
                         onClick={() => handleRemoveOffer(off.order_offer_id)}
-                        className="text-danger hover:underline text-[10px] font-bold bg-white border border-danger/25 px-2.5 py-1 rounded-lg"
+                        className="text-danger hover:underline text-[10px] font-bold bg-white border border-danger/25 px-2.5 py-1 rounded-lg shrink-0"
                       >
                         Remove
                       </button>
@@ -1294,262 +1346,15 @@ export const OrderDetailsPage = ({ orderId, onClose }) => {
       </Modal>
 
       {/* Offers Management Modal */}
-      <Modal
-        isOpen={offersModalOpen}
-        onClose={() => setOffersModalOpen(false)}
-        title="Offers Management"
-        size="lg"
-      >
-        <div className="space-y-6 text-xs text-slate-600 font-semibold max-h-[80vh] overflow-y-auto pr-1">
-          
-          {/* Tab Selection Header */}
-          <div className="flex border-b border-slate-200 mb-4">
-            <button
-              type="button"
-              onClick={() => setOffersActiveTab('automatic')}
-              className={`flex-1 py-3 text-center text-xs font-bold uppercase tracking-wider border-b-2 transition-all ${
-                offersActiveTab === 'automatic'
-                  ? 'border-brand-accent text-brand-accent bg-slate-50'
-                  : 'border-transparent text-slate-400 hover:text-slate-600'
-              }`}
-            >
-              Automatic Offers
-            </button>
-            <button
-              type="button"
-              onClick={() => setOffersActiveTab('manual')}
-              className={`flex-1 py-3 text-center text-xs font-bold uppercase tracking-wider border-b-2 transition-all ${
-                offersActiveTab === 'manual'
-                  ? 'border-brand-accent text-brand-accent bg-slate-50'
-                  : 'border-transparent text-slate-400 hover:text-slate-600'
-              }`}
-            >
-              Manual Offers
-            </button>
-          </div>
-
-          {/* Automatic Offers Tab View */}
-          {offersActiveTab === 'automatic' && (
-            <div className="space-y-4">
-              {detectedOffer && !ignoreDetected ? (
-                <div className="bg-emerald-50 border-2 border-emerald-300 rounded-2xl p-5 shadow-sm space-y-4">
-                  <div className="flex items-center gap-3">
-                    <span className="text-emerald-700 text-base font-bold">✔</span>
-                    <div>
-                      <h4 className="text-xs font-bold text-emerald-900 uppercase tracking-wider">Eligible automatic offer detected</h4>
-                      <p className="text-xs font-semibold text-emerald-700 mt-1">{detectedOffer.title}</p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={handleApplyDetectedOffer}
-                      disabled={isApplyingOffer}
-                      className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2 px-4 rounded-xl text-xs shadow-sm transition-all"
-                    >
-                      {isApplyingOffer ? 'Applying...' : 'Apply'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setIgnoreDetected(true)}
-                      className="bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold py-2 px-4 rounded-xl text-xs transition-all"
-                    >
-                      Ignore
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="bg-slate-50 border border-slate-200 rounded-xl p-6 text-center text-slate-400 font-bold text-xs">
-                  No eligible automatic offers found.
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Manual Offers Tab View */}
-          {offersActiveTab === 'manual' && (
-            <form onSubmit={handleApplyOffer} className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {/* Offer Type Dropdown */}
-                <div>
-                  <label className="block text-slate-500 mb-1">Offer Type</label>
-                  <select
-                    value={offerManualType}
-                    onChange={(e) => setOfferManualType(e.target.value)}
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-brand-accent bg-slate-50 font-medium"
-                  >
-                    <option value="Complimentary Product">Complimentary Product</option>
-                    <option value="Complimentary Quantity">Complimentary Quantity</option>
-                    <option value="Flat Offer">Flat Offer</option>
-                    <option value="Percentage Offer">Percentage Offer</option>
-                  </select>
-                </div>
-
-                {/* Searchable Dropdown for Medicines */}
-                <div>
-                  <label className="block text-slate-500 mb-1">Search & Select Medicine</label>
-                  <div className="relative">
-                    <input
-                      type="text"
-                      placeholder="Type to filter medicines..."
-                      value={searchMedicineQuery}
-                      onChange={(e) => setSearchMedicineQuery(e.target.value)}
-                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-brand-accent bg-slate-50 font-medium"
-                    />
-                    {searchMedicineQuery && (
-                      <div className="absolute z-50 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-lg shadow-lg max-h-48 overflow-y-auto divide-y divide-slate-100">
-                        {medicinesList
-                          .filter(m => m.medicine_name.toLowerCase().includes(searchMedicineQuery.toLowerCase()))
-                          .map(m => (
-                            <button
-                              key={m.medicine_id}
-                              type="button"
-                              onClick={() => {
-                                setSelectedOfferProduct(String(m.medicine_id));
-                                setSearchMedicineQuery(m.medicine_name);
-                              }}
-                              className="w-full text-left px-3 py-2 hover:bg-slate-50 text-[11px] font-semibold text-slate-700"
-                            >
-                              {m.medicine_name} (Stock: {m.total_stock} Strips)
-                            </button>
-                          ))
-                        }
-                        {medicinesList.filter(m => m.medicine_name.toLowerCase().includes(searchMedicineQuery.toLowerCase())).length === 0 && (
-                          <div className="p-3 text-center text-slate-400 text-[11px]">No medicines match filter.</div>
-                        )}
-                      </div>
-                    )}
-                    {selectedOfferProduct && (
-                      <p className="text-[10px] text-brand-accent font-bold mt-1">
-                        Selected: {medicinesList.find(m => String(m.medicine_id) === String(selectedOfferProduct))?.medicine_name}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {/* Quantity */}
-                <div>
-                  <label className="block text-slate-500 mb-1">Quantity (Packs)</label>
-                  <input
-                    type="number"
-                    min="1"
-                    value={offerQty}
-                    onChange={(e) => setOfferQty(parseInt(e.target.value) || 1)}
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-brand-accent bg-slate-50 font-medium"
-                    required
-                  />
-                </div>
-
-                {/* Reason Dropdown */}
-                <div>
-                  <label className="block text-slate-500 mb-1">Reason</label>
-                  <select
-                    value={offerReason}
-                    onChange={(e) => setOfferReason(e.target.value)}
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-brand-accent bg-slate-50 font-medium"
-                    required
-                  >
-                    <option value="Loyal Customer">Loyal Customer</option>
-                    <option value="Premium Customer">Premium Customer</option>
-                    <option value="Festival Gift">Festival Gift</option>
-                    <option value="Owner Special">Owner Special</option>
-                    <option value="Relationship Maintenance">Relationship Maintenance</option>
-                    <option value="Delayed Delivery Compensation">Delayed Delivery Compensation</option>
-                    <option value="Complaint Resolution">Complaint Resolution</option>
-                    <option value="Bulk Purchase Appreciation">Bulk Purchase Appreciation</option>
-                    <option value="Marketing Promotion">Marketing Promotion</option>
-                    <option value="Other">Other</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Conditional Notes Box if "Other" is selected */}
-              {offerReason === 'Other' && (
-                <div className="animate-fadein">
-                  <label className="block text-slate-500 mb-1">Notes (Mandatory for "Other")</label>
-                  <textarea
-                    value={offerNotes}
-                    onChange={(e) => setOfferNotes(e.target.value)}
-                    placeholder="Please specify custom reason details..."
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-brand-accent bg-slate-50 resize-none font-medium h-20"
-                    required
-                  ></textarea>
-                </div>
-              )}
-
-              {/* Optional Notes Box if "Other" is NOT selected */}
-              {offerReason !== 'Other' && (
-                <div>
-                  <label className="block text-slate-500 mb-1">Notes (Optional)</label>
-                  <textarea
-                    value={offerNotes}
-                    onChange={(e) => setOfferNotes(e.target.value)}
-                    placeholder="Provide additional details..."
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-brand-accent bg-slate-50 resize-none font-medium h-20"
-                  ></textarea>
-                </div>
-              )}
-
-              {/* Stock Availability Section */}
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-4">
-                <h5 className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">Stock Availability (Strips)</h5>
-                {selectedMedStock ? (
-                  <div className="grid grid-cols-3 gap-2 text-center text-xs">
-                    <div className="bg-white border border-slate-150 rounded-lg p-2">
-                      <span className="text-slate-400 block text-[10px] mb-0.5">Current Stock</span>
-                      <strong className="text-slate-800 font-bold">{selectedMedStock.currentStock}</strong>
-                    </div>
-                    <div className="bg-white border border-slate-150 rounded-lg p-2">
-                      <span className="text-slate-400 block text-[10px] mb-0.5">Reserved Stock</span>
-                      <strong className="text-amber-700 font-bold">{selectedMedStock.reservedStock}</strong>
-                    </div>
-                    <div className="bg-white border border-slate-150 rounded-lg p-2">
-                      <span className="text-slate-400 block text-[10px] mb-0.5">Available Stock</span>
-                      <strong className="text-emerald-700 font-bold">{selectedMedStock.availableStock}</strong>
-                    </div>
-                  </div>
-                ) : (
-                  <p className="text-slate-400 italic text-[11px]">Please select a medicine to view stock status.</p>
-                )}
-              </div>
-
-              {/* Estimated Cost Section */}
-              {(() => {
-                const selectedMedObj = medicinesList.find(m => String(m.medicine_id) === String(selectedOfferProduct));
-                if (!selectedMedObj) return null;
-                const purchaseCostVal = parseFloat(selectedMedObj.purchase_price || 0.00);
-                const estimatedCost = purchaseCostVal * offerQty;
-                return (
-                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex justify-between items-center text-xs">
-                    <span className="text-slate-500 font-bold">Estimated Cost (Quantity × Purchase Price):</span>
-                    <strong className="text-brand-accent font-bold text-sm">{formatCurrency(estimatedCost)}</strong>
-                  </div>
-                );
-              })()}
-
-              <div className="flex justify-end gap-3 pt-3 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setOffersModalOpen(false)}
-                  className="text-xs font-semibold text-slate-500 hover:underline"
-                >
-                  Cancel
-                </button>
-                <Button
-                  type="submit"
-                  isLoading={isApplyingOffer}
-                  className="px-5 text-xs py-3 bg-brand-accent hover:bg-brand-accent/90 text-white rounded-xl"
-                >
-                  Apply Offer
-                </Button>
-              </div>
-            </form>
-          )}
-
-        </div>
-      </Modal>
+      {showOffersModal && data && (
+        <OffersModal
+          isOpen={showOffersModal}
+          onClose={() => setShowOffersModal(false)}
+          orderId={id}
+          customerId={data.order.customer_id}
+          onSuccess={fetchOrderDetails}
+        />
+      )}
     </div>
   );
 };

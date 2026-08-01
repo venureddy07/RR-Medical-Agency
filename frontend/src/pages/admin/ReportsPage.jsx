@@ -550,6 +550,7 @@ export const ReportsPage = () => {
                     'Complimentary Item': log.medicine_name,
                     'Quantity (Packs)': log.quantity,
                     'Estimated Cost (INR)': log.estimated_cost,
+                    'Offer Type': (log.rule_type === 'CUSTOM' || log.offer_config_id === null) ? 'Custom' : 'Automatic',
                     'Reason': log.reason,
                     'Notes': log.notes,
                     'Applied By': log.applied_by_name
@@ -618,6 +619,7 @@ export const ReportsPage = () => {
                   { header: 'Gifted Product', accessor: 'medicine_name' },
                   { header: 'Qty', accessor: 'quantity', render: (val) => `${val} Packs` },
                   { header: 'Cost Value', accessor: 'estimated_cost', render: (val) => formatCurrency(val) },
+                  { header: 'Offer Type', accessor: 'offer_config_id', render: (val, row) => (row.rule_type === 'CUSTOM' || val === null) ? 'Custom' : 'Automatic' },
                   { header: 'Reason', accessor: 'reason' },
                   { header: 'Applied By', accessor: 'applied_by_name' }
                 ]}
