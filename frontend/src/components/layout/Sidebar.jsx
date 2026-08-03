@@ -142,8 +142,8 @@ export const Sidebar = ({ type, isOpen, onClose }) => {
       <div className="flex h-16 items-center justify-between px-4 border-b border-slate-700 bg-brand-navy">
         {(!isCollapsed || isOpen) && (
           <div className="flex flex-col">
-            <span className="text-lg font-bold tracking-wider text-brand-accent">RR AGENCY</span>
-            <span className="text-[9px] uppercase tracking-widest text-slate-400">B2B Distributor</span>
+            <span className="text-lg font-bold tracking-wider text-brand-accent">RR MEDICALS</span>
+            <span className="text-[9px] uppercase tracking-widest text-slate-400">EST. 2024</span>
           </div>
         )}
         {(isCollapsed && !isOpen) && (
