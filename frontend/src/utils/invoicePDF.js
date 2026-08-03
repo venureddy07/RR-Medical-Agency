@@ -118,7 +118,7 @@ export const downloadInvoicePDF = (order, items, allocations, offers = []) => {
   doc.setFontSize(9);
   doc.text("Invoice No:", 128, y + 6);
   doc.setFont("helvetica", "bold");
-  doc.text(String(order.order_id), 148, y + 6);
+  doc.text(order.invoice_number ? order.invoice_number : String(order.order_id), 148, y + 6);
   
   doc.setFont("helvetica", "normal");
   doc.text("Date:", 128, y + 12);

@@ -139,6 +139,11 @@ const [isCustomOfferEligible, setIsCustomOfferEligible] = useState(false);
       setDiscountPct(pct);
       setDiscountPctInput(String(pct));
       setOffersList(res.offers || []);
+      if (res.order.credit_period !== undefined && res.order.credit_period !== null) {
+        setCreditPeriod(res.order.credit_period);
+      } else {
+        setCreditPeriod(30);
+      }
 
       if (res.order.status === 'NEW') {
         // Load medicines list

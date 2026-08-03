@@ -31,7 +31,7 @@ export const ReportsPage = () => {
   const [endDate, setEndDate] = useState('');
   const [filterCustomer, setFilterCustomer] = useState('');
   const [filterOrderId, setFilterOrderId] = useState('');
-  const [filterStatus, setFilterStatus] = useState('DELIVERED'); // completed orders default
+  const [filterStatus, setFilterStatus] = useState(''); // default to all statuses so newly accepted invoices are immediately visible
   const [searchQuery, setSearchQuery] = useState('');
 
   // Invoice Modal State
@@ -145,7 +145,7 @@ export const ReportsPage = () => {
 
   const salesColumns = [
     { header: 'Order ID', accessor: 'order_id', cell: (row) => <span className="font-bold font-mono">#ORD-{row.order_id}</span> },
-    { header: 'Invoice Number', cell: (row) => <span className="font-mono text-xs text-slate-500 font-semibold">INV-ORD-{row.order_id}</span> },
+    { header: 'Invoice Number', cell: (row) => <span className="font-mono text-xs text-slate-500 font-semibold">{row.invoice_number || `INV-${String(row.order_id).padStart(6, '0')}`}</span> },
     { header: 'Business Name', accessor: 'business_name', cell: (row) => <span className="font-semibold text-slate-800">{row.business_name}</span> },
     { header: 'Entity Type', accessor: 'business_type', cell: (row) => <span className="text-[10px] bg-slate-100 px-2 py-0.5 rounded text-slate-500 font-bold uppercase">{row.business_type}</span> },
     { header: 'Date', accessor: 'order_date', cell: (row) => <span className="text-xs text-slate-400 font-semibold">{row.order_date.split('T')[0]}</span> },
@@ -305,7 +305,7 @@ export const ReportsPage = () => {
               >
                 <option value="">All Statuses</option>
                 <option value="NEW">NEW</option>
-                <option value="APPROVED">APPROVED</option>
+                <option value="APPROVED">APPROVED / ACCEPTED</option>
                 <option value="REJECTED">REJECTED</option>
                 <option value="DISPATCHED">DISPATCHED</option>
                 <option value="DELIVERED">DELIVERED</option>
@@ -650,7 +650,7 @@ export const ReportsPage = () => {
               </div>
               <div className="text-right">
                 <span className="inline-block bg-brand-blue/10 px-2 py-1 rounded text-xs text-brand-blue font-bold tracking-wider mb-2">TAX INVOICE</span>
-                <p className="text-slate-400">Invoice Number: <strong className="text-slate-800 font-mono">INV-ORD-{selectedInvoice.order.order_id}</strong></p>
+                <p className="text-slate-400">Invoice Number: <strong className="text-slate-800 font-mono">{selectedInvoice.order.invoice_number || `INV-${String(selectedInvoice.order.order_id).padStart(6, '0')}`}</strong></p>
                 <p className="text-slate-400">Order ID: <strong className="text-slate-800 font-mono">#ORD-{selectedInvoice.order.order_id}</strong></p>
               </div>
             </div>

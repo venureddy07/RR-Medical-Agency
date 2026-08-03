@@ -5,10 +5,24 @@ export const getSalesReport = async (req, res, next) => {
   try {
     const { startDate, endDate, customer, orderId, status, search } = req.query;
     let query = `
-      SELECT o.*,
+      SELECT i.invoice_id,
+             i.invoice_number,
+             i.order_id,
+             i.customer_id,
+             i.invoice_date,
+             i.invoice_date as order_date,
+             i.due_date,
+             i.total_amount,
+             i.paid_amount,
+             i.balance_amount,
+             i.outstanding_amount,
+             i.status,
+             i.credit_period,
+             o.status as order_status,
              c.business_name, c.business_type
-      FROM orders o
-      JOIN customers c ON o.customer_id = c.customer_id
+      FROM invoices i
+      JOIN orders o ON i.order_id = o.order_id
+      JOIN customers c ON i.customer_id = c.customer_id
       WHERE 1=1
     `;
     const params = [];
@@ -19,18 +33,22 @@ export const getSalesReport = async (req, res, next) => {
       params.push(req.user.staff_id);
     }
 
-    // Filter by status if provided; otherwise, show all status values (completed usually means DELIVERED, but can be filtered)
+    // Filter by status if provided; otherwise, show all status values
     if (status) {
-      query += ' AND o.status = ?';
-      params.push(status);
+      if (status === 'APPROVED') {
+        query += ' AND (o.status = "ACCEPTED" OR o.status = "APPROVED")';
+      } else {
+        query += ' AND o.status = ?';
+        params.push(status);
+      }
     }
 
     if (startDate) {
-      query += ' AND o.order_date >= ?';
+      query += ' AND i.invoice_date >= ?';
       params.push(`${startDate} 00:00:00`);
     }
     if (endDate) {
-      query += ' AND o.order_date <= ?';
+      query += ' AND i.invoice_date <= ?';
       params.push(`${endDate} 23:59:59`);
     }
     if (customer) {
@@ -38,24 +56,25 @@ export const getSalesReport = async (req, res, next) => {
       params.push(`%${customer}%`, customer);
     }
     if (orderId) {
-      query += ' AND o.order_id = ?';
+      query += ' AND i.order_id = ?';
       params.push(orderId);
     }
     if (search) {
       const cleanSearch = search.replace(/^(INV-ORD-|INV-|Invoice_ORD|Invoice_|ORD)/i, '');
-      query += ' AND (c.business_name LIKE ? OR o.order_id = ? OR o.order_id LIKE ?)';
-      params.push(`%${search}%`, cleanSearch, `%${cleanSearch}%`);
+      query += ' AND (c.business_name LIKE ? OR i.order_id = ? OR i.order_id LIKE ? OR i.invoice_number LIKE ?)';
+      params.push(`%${search}%`, cleanSearch, `%${cleanSearch}%`, `%${search}%`);
     }
 
-    const [orders] = await db.query(query, params);
+    query += ' ORDER BY i.order_id DESC';
+    const [invoices] = await db.query(query, params);
 
     // Calculate aggregated parameters based on the query results
-    const totalSales = orders.reduce((sum, o) => sum + parseFloat(o.total_amount), 0);
-    const totalOrders = orders.length;
+    const totalSales = invoices.reduce((sum, inv) => sum + parseFloat(inv.total_amount), 0);
+    const totalOrders = invoices.length;
     const avgOrderValue = totalOrders > 0 ? totalSales / totalOrders : 0;
 
-    // Sort by total amount in descending order using custom Merge Sort
-    const sortedOrders = Sorting.mergeSort(orders, 'total_amount', 'desc');
+    // Sort by order_id in descending order using custom Merge Sort
+    const sortedInvoices = Sorting.mergeSort(invoices, 'order_id', 'desc');
 
     res.json({
       summary: {
@@ -63,7 +82,7 @@ export const getSalesReport = async (req, res, next) => {
         totalOrders,
         avgOrderValue: parseFloat(avgOrderValue.toFixed(2))
       },
-      orders: sortedOrders
+      orders: sortedInvoices
     });
   } catch (error) {
     next(error);

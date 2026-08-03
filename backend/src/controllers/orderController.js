@@ -201,14 +201,16 @@ export const getOrderById = async (req, res, next) => {
   try {
     const { id } = req.params;
 
-    // Fetch order details
     const [orders] = await db.query(
       `SELECT o.*, c.business_name, c.business_type, c.contact_person, c.phone, c.email, c.address, c.city, c.state, c.pin_code,
               c.customer_type, c.default_discount_percentage, c.discount_enabled,
+              COALESCE(i.credit_period, c.credit_period) as credit_period,
+              i.invoice_number, i.due_date,
               u.email as discount_applied_by_email
        FROM orders o
        JOIN customers c ON o.customer_id = c.customer_id
        LEFT JOIN users u ON o.discount_applied_by = u.user_id
+       LEFT JOIN invoices i ON o.order_id = i.order_id
        WHERE o.order_id = ?`,
       [id]
     );
