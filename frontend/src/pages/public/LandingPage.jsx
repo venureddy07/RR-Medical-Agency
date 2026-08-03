@@ -51,11 +51,12 @@ export const LandingPage = () => {
           <div className="flex flex-wrap items-center gap-5">
             <span className="flex items-center gap-1.5 hover:text-blue-600 transition-colors">
               <Phone className="h-3.5 w-3.5 text-blue-600" />
-              +91 8498872079
+              +91  7382104124
             </span>
             <span className="flex items-center gap-1.5 hover:text-blue-600 transition-colors">
               <Mail className="h-3.5 w-3.5 text-blue-600" />
-              contact@rrmedicals.in
+               rrmedicalagency24@gmail.com
+
             </span>
           </div>
           <div className="flex items-center gap-1.5 hover:text-blue-600 transition-colors sm:ml-auto">
@@ -308,7 +309,7 @@ export const LandingPage = () => {
                   </div>
                   <div>
                     <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Call Us</p>
-                    <p className="text-sm font-bold text-slate-800">+91 8498872079</p>
+                    <p className="text-sm font-bold text-slate-800">+91  7382104124</p>
                   </div>
                 </div>
 
@@ -318,7 +319,8 @@ export const LandingPage = () => {
                   </div>
                   <div>
                     <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Email Address</p>
-                    <p className="text-sm font-bold text-slate-800">contact@rrmedicals.in</p>
+                    <p className="text-sm font-bold text-slate-800"> rrmedicalagency24@gmail.com
+</p>
                   </div>
                 </div>
 
@@ -329,7 +331,8 @@ export const LandingPage = () => {
                   <div>
                     <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Distribution Warehouse</p>
                     <p className="text-sm font-bold text-slate-800">
-                      RR Medical Agency,<br />Nandyal, Andhra Pradesh.
+                      RR Medical Agency,<br />Ground Floor 29/178-5B-3-A-1,
+                      <br />SBI Colony, Nandyal, Andhra Pradesh.
                     </p>
                   </div>
                 </div>
@@ -458,14 +461,15 @@ export const LandingPage = () => {
 
             <div className="space-y-4">
               <span className="text-xs font-bold text-white uppercase tracking-wider">Contact details</span>
-              <p className="text-xs">Phone: +91 8498872079</p>
-              <p className="text-xs font-semibold">Email: contact@rrmedicals.in</p>
+              <p className="text-xs">Phone: +91  7382104124</p>
+              <p className="text-xs font-semibold">Email:  rrmedicalagency24@gmail.com
+</p>
               <p className="text-xs leading-relaxed">Address: RR Medical Agency, Nandyal, Andhra Pradesh.</p>
             </div>
           </div>
 
           <div className="border-t border-slate-800/80 mt-8 pt-6 text-center text-xs text-slate-500 font-mono">
-            © 2026 RR Medical Agency. All rights reserved. For demonstration and academic evaluation only.
+            © 2026 RR Medical Agency. All rights reserved. 
           </div>
         </div>
       </footer>
