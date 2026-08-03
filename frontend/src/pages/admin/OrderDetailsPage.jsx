@@ -115,8 +115,12 @@ export const OrderDetailsPage = ({ orderId, onClose }) => {
 
   // Discount states
   const [discountPct, setDiscountPct] = useState(0);
-  const [discountPctInput, setDiscountPctInput] = useState('0');
-  const [isCustomOfferEligible, setIsCustomOfferEligible] = useState(false);
+const [discountPctInput, setDiscountPctInput] = useState('0');
+
+// Invoice credit period for this specific order
+const [creditPeriod, setCreditPeriod] = useState(30);
+
+const [isCustomOfferEligible, setIsCustomOfferEligible] = useState(false);
 
   const canApprove = ['SUPER_ADMIN', 'ADMIN', 'ORDER_MANAGER'].includes(user?.role);
 
@@ -240,12 +244,21 @@ export const OrderDetailsPage = ({ orderId, onClose }) => {
     setErrorMsg('');
     const numeric = parseFloat(discountPctInput || 0);
     if (isNaN(numeric) || numeric < 0 || numeric > 100) {
-      showToast('Discount must be a number between 0% and 100%', 'error');
-      return;
-    }
+  showToast('Discount must be a number between 0% and 100%', 'error');
+  return;
+}
+
+const creditDays = parseInt(creditPeriod, 10);
+
+if (isNaN(creditDays) || creditDays < 0 || creditDays > 365) {
+  showToast('Credit period must be between 0 and 365 days.', 'error');
+  return;
+}
+
+
     setActionLoading(true);
     try {
-      await orderService.accept(id, priorityLevel, discountPct);
+      await orderService.accept(id, priorityLevel, discountPct, creditPeriod);
       showToast('Order approved and stock allocated successfully!', 'success');
       setAcceptOpen(false);
       fetchOrderDetails();
@@ -1188,17 +1201,86 @@ export const OrderDetailsPage = ({ orderId, onClose }) => {
           </div>
 
           <div>
-            <label className="block mb-1 text-slate-500">Operational Priority Level</label>
-            <select
-              value={priorityLevel}
-              onChange={(e) => setPriorityLevel(parseInt(e.target.value))}
-              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-brand-accent bg-slate-50 font-medium"
-            >
-              <option value={1}>1 - Normal (Shop / Pharmacy)</option>
-              <option value={2}>2 - Hospital Priority</option>
-              <option value={3}>3 - Verified Critical Hospital Emergency</option>
-            </select>
-          </div>
+  <label className="block mb-1 text-slate-500">
+    Operational Priority Level
+  </label>
+
+  <select
+    value={priorityLevel}
+    onChange={(e) => setPriorityLevel(parseInt(e.target.value))}
+    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-brand-accent bg-slate-50 font-medium"
+  >
+    <option value={1}>1 - Normal (Shop / Pharmacy)</option>
+    <option value={2}>2 - Hospital Priority</option>
+    <option value={3}>3 - Verified Critical Hospital Emergency</option>
+  </select>
+</div>
+
+{/* Invoice Credit Period */}
+<div className="border-t border-slate-100 pt-4">
+  <label className="block mb-1 text-slate-500">
+    Invoice Credit Period
+  </label>
+
+  <div className="flex items-center gap-2">
+    <input
+      type="number"
+      min="0"
+      max="365"
+      step="1"
+      value={creditPeriod}
+      onChange={(e) => {
+        const value = e.target.value;
+
+        if (value === '') {
+          setCreditPeriod('');
+          return;
+        }
+
+        const days = parseInt(value, 10);
+
+        if (!isNaN(days) && days >= 0 && days <= 365) {
+          setCreditPeriod(days);
+        }
+      }}
+      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-1 focus:ring-brand-accent bg-slate-50 font-medium"
+      placeholder="30"
+    />
+
+    <span className="text-xs font-bold text-slate-500 whitespace-nowrap">
+      Days
+    </span>
+  </div>
+
+  <p className="text-[10px] text-slate-400 mt-1">
+    0 days = payment due immediately. Maximum 365 days.
+  </p>
+
+  <div className="mt-3 bg-slate-50 border border-slate-200 rounded-lg p-3">
+    <div className="flex justify-between items-center">
+      <span className="text-slate-500">
+        Payment Due Date
+      </span>
+
+      <span className="font-bold text-slate-800">
+        {creditPeriod === '' ? (
+          'Enter credit period'
+        ) : Number(creditPeriod) === 0 ? (
+          'Due Immediately'
+        ) : (
+          new Date(
+            Date.now() +
+            Number(creditPeriod) * 24 * 60 * 60 * 1000
+          ).toLocaleDateString('en-IN', {
+            day: '2-digit',
+            month: 'short',
+            year: 'numeric'
+          })
+        )}
+      </span>
+    </div>
+  </div>
+</div>
 
           <div className="flex justify-end gap-3 border-t border-slate-100 pt-4 mt-6">
             <button

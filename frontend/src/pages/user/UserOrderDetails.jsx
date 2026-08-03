@@ -56,12 +56,17 @@ export const UserOrderDetails = ({ orderId }) => {
   }
 
   const { order, items, allocations, timeline } = data;
-  const complimentaryItems = React.useMemo(() => {
-    if (!data) return [];
-    const fromItems = data.items ? data.items.filter(item => item.is_complimentary === 1) : [];
-    if (fromItems.length > 0) return fromItems;
-    return data.offers || [];
-  }, [data]);
+  const complimentaryItems = (() => {
+  if (!data) return [];
+
+  const fromItems = data.items
+    ? data.items.filter(item => item.is_complimentary === 1)
+    : [];
+
+  if (fromItems.length > 0) return fromItems;
+
+  return data.offers || [];
+})();
 
   // Stepper helper
   const steps = [

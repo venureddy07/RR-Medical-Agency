@@ -295,7 +295,27 @@ export const acceptOrder = async (req, res, next) => {
     await connection.beginTransaction();
 
     const { id } = req.params;
-    const { priority, discountPercentage } = req.body;
+    const { priority, discountPercentage, creditPeriod } = req.body;
+
+// Validate optional invoice credit period.
+// 0 = payment due immediately.
+// If not supplied, customer's default credit period will be used.
+let selectedCreditPeriod = null;
+
+if (creditPeriod !== undefined && creditPeriod !== null && creditPeriod !== '') {
+  selectedCreditPeriod = parseInt(creditPeriod, 10);
+
+  if (
+    Number.isNaN(selectedCreditPeriod) ||
+    selectedCreditPeriod < 0 ||
+    selectedCreditPeriod > 365
+  ) {
+    await connection.rollback();
+    return res.status(400).json({
+      message: 'Credit period must be between 0 and 365 days.'
+    });
+  }
+}
 
     // Fetch order details
     const [orders] = await connection.query(
@@ -447,44 +467,119 @@ export const acceptOrder = async (req, res, next) => {
       [id, performUser]
     );
 
-    // Auto-generate invoice and ledger debit entry
-    const invNumber = `INV-${String(id).padStart(6, '0')}`;
-    const [custInfo] = await connection.query(
-      'SELECT credit_period FROM customers WHERE customer_id = ?',
-      [order.customer_id]
-    );
-    const creditPeriod = custInfo.length > 0 ? (custInfo[0].credit_period || 30) : 30;
-    const dueDate = new Date(Date.now() + creditPeriod * 24 * 60 * 60 * 1000);
-    await connection.query(
-      `INSERT INTO invoices (invoice_number, order_id, customer_id, due_date, total_amount, paid_amount, balance_amount, status, credit_period, outstanding_amount)
-       VALUES (?, ?, ?, ?, ?, 0.00, ?, 'Pending', ?, ?)`,
-      [invNumber, id, order.customer_id, dueDate, calculated.total_amount, calculated.total_amount, creditPeriod, calculated.total_amount]
-    );
+   // Auto-generate invoice and ledger debit entry ONLY if one does not already exist
+const invNumber = `INV-${String(id).padStart(6, '0')}`;
 
-    // Get latest ledger balance
-    const [ledgerRows] = await connection.query(
-      "SELECT balance FROM customer_ledger WHERE customer_id = ? ORDER BY date DESC, ledger_id DESC LIMIT 1",
-      [order.customer_id]
-    );
-    let runningBalance = ledgerRows.length > 0 ? parseFloat(ledgerRows[0].balance) : 0.00;
-    runningBalance += parseFloat(calculated.total_amount);
+// Check whether this order already has an invoice
+const [existingInvoices] = await connection.query(
+  `SELECT invoice_id, invoice_number
+   FROM invoices
+   WHERE order_id = ?
+   LIMIT 1`,
+  [id]
+);
 
-    await connection.query(
-      `INSERT INTO customer_ledger (customer_id, description, debit, credit, balance)
-       VALUES (?, ?, ?, 0.00, ?)`,
-      [order.customer_id, `Invoice ${invNumber} for Order #${id}`, calculated.total_amount, runningBalance]
-    );
+if (existingInvoices.length === 0) {
+  // Get customer's credit period
+  const [custInfo] = await connection.query(
+    'SELECT credit_period FROM customers WHERE customer_id = ?',
+    [order.customer_id]
+  );
 
-    // Send Invoice Generated Notification
-    const [custRowsForNotif] = await connection.query('SELECT user_id FROM customers WHERE customer_id = ?', [order.customer_id]);
-    if (custRowsForNotif.length > 0) {
-      await notificationService.createNotification(
-        custRowsForNotif[0].user_id,
-        'Invoice Generated',
-        `Invoice ${invNumber} has been generated for your wholesale Order #${id} for ₹${calculated.total_amount.toFixed(2)}. Due date: ${dueDate.toLocaleDateString()}.`,
-        'INFO'
-      );
-    }
+  const customerDefaultCreditPeriod =
+  custInfo.length > 0
+    ? parseInt(custInfo[0].credit_period ?? 30, 10)
+    : 30;
+
+// Use manually selected period for THIS invoice.
+// Otherwise use customer's normal default.
+const invoiceCreditPeriod =
+  selectedCreditPeriod !== null
+    ? selectedCreditPeriod
+    : customerDefaultCreditPeriod;
+
+const dueDate = new Date(
+  Date.now() + invoiceCreditPeriod * 24 * 60 * 60 * 1000
+);
+
+  // Create invoice when order is ACCEPTED
+  await connection.query(
+    `INSERT INTO invoices
+      (
+        invoice_number,
+        order_id,
+        customer_id,
+        due_date,
+        total_amount,
+        paid_amount,
+        balance_amount,
+        status,
+        credit_period,
+        outstanding_amount
+      )
+     VALUES (?, ?, ?, ?, ?, 0.00, ?, 'Pending', ?, ?)`,
+    [
+      invNumber,
+      id,
+      order.customer_id,
+      dueDate,
+      calculated.total_amount,
+      calculated.total_amount,
+      invoiceCreditPeriod,
+      calculated.total_amount
+    ]
+  );
+
+  // Get latest customer ledger balance
+  const [ledgerRows] = await connection.query(
+    `SELECT balance
+     FROM customer_ledger
+     WHERE customer_id = ?
+     ORDER BY date DESC, ledger_id DESC
+     LIMIT 1`,
+    [order.customer_id]
+  );
+
+  let runningBalance =
+    ledgerRows.length > 0
+      ? parseFloat(ledgerRows[0].balance)
+      : 0.00;
+
+  runningBalance += parseFloat(calculated.total_amount);
+
+  // Add invoice debit to ledger only once
+  await connection.query(
+    `INSERT INTO customer_ledger
+      (customer_id, description, debit, credit, balance)
+     VALUES (?, ?, ?, 0.00, ?)`,
+    [
+      order.customer_id,
+      `Invoice ${invNumber} for Order #${id}`,
+      calculated.total_amount,
+      runningBalance
+    ]
+  );
+
+  // Send invoice notification only when invoice is first created
+  const [custRowsForNotif] = await connection.query(
+    'SELECT user_id FROM customers WHERE customer_id = ?',
+    [order.customer_id]
+  );
+
+  if (custRowsForNotif.length > 0) {
+    await notificationService.createNotification(
+      custRowsForNotif[0].user_id,
+      'Invoice Generated',
+      `Invoice ${invNumber} has been generated for your wholesale Order #${id} for ₹${calculated.total_amount.toFixed(2)}. Due date: ${dueDate.toLocaleDateString()}.`,
+      'INFO'
+    );
+  }
+
+} else {
+  console.log(
+    `[Invoice] Invoice ${existingInvoices[0].invoice_number} already exists for Order #${id}. Skipping duplicate creation.`
+  );
+}
 
     // Notify customer
     const [custRows] = await connection.query('SELECT user_id FROM customers WHERE customer_id = ?', [order.customer_id]);

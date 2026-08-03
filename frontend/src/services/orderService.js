@@ -26,10 +26,15 @@ export const orderService = {
     return response.data;
   },
 
-  async accept(id, priority, discountPercentage) {
-    const response = await api.put(`/orders/${id}/accept`, { priority, discountPercentage });
-    return response.data;
-  },
+  async accept(id, priority, discountPercentage, creditPeriod) {
+  const response = await api.put(`/orders/${id}/accept`, {
+    priority,
+    discountPercentage,
+    creditPeriod
+  });
+
+  return response.data;
+},
 
   async updateStatus(id, status, notes) {
     const response = await api.put(`/orders/${id}/status`, { status, notes });
